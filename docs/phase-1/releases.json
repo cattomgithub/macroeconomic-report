@@ -1,0 +1,147 @@
+[
+  {
+    "event": "US-CPI",
+    "period": "2026-03",
+    "agency": "BLS",
+    "source": "https://www.bls.gov/news.release/archives/cpi_04102026.htm",
+    "locator": "USDL-26-0599，首段、第三至四段和表 A，上月同比见第四段",
+    "date": "2026-04-10",
+    "zone": "America/New_York",
+    "time": "08:30",
+    "timeBasis": "embargo",
+    "vintage": "release",
+    "observations": [
+      { "measure": "CPI-U", "basis": "季调环比", "unit": "%", "value": 0.9, "previous": 0.3 },
+      { "measure": "CPI-U", "basis": "未季调同比", "unit": "%", "value": 3.3, "previous": 2.4 },
+      { "measure": "CPI-U 除食品和能源", "basis": "季调环比", "unit": "%", "value": 0.2, "previous": 0.2 },
+      { "measure": "CPI-U 除食品和能源", "basis": "未季调同比", "unit": "%", "value": 2.6, "previous": 2.5 }
+    ],
+    "consensus": null,
+    "revisions": null
+  },
+  {
+    "event": "US-NFP",
+    "period": "2026-03",
+    "agency": "BLS",
+    "source": "https://www.bls.gov/news.release/archives/empsit_04032026.htm",
+    "locator": "USDL-26-0580，Establishment Survey Data 修订段及表 B-1",
+    "date": "2026-04-03",
+    "zone": "America/New_York",
+    "time": "08:30",
+    "timeBasis": "embargo",
+    "vintage": "initial",
+    "observations": [
+      { "measure": "非农就业人数变化", "basis": "季调，较上月增减", "unit": "人", "value": 178000, "previous": -133000 }
+    ],
+    "consensus": null,
+    "revisions": [
+      { "period": "2026-01", "before": 126000, "after": 160000, "unit": "人" },
+      { "period": "2026-02", "before": -92000, "after": -133000, "unit": "人" }
+    ]
+  },
+  {
+    "event": "CN-PMI",
+    "period": "2026-03",
+    "agency": "引自国家统计局网站 www.stats.gov.cn",
+    "source": "https://www.stats.gov.cn/sj/zxfb/202603/t20260331_1962889.html",
+    "locator": "一、制造业采购经理指数运行情况，表 1 和附注 5",
+    "date": "2026-03-31",
+    "zone": "Asia/Shanghai",
+    "time": "09:30",
+    "timeBasis": "page",
+    "vintage": "release",
+    "observations": [
+      { "measure": "制造业 PMI", "basis": "季调扩散指数，按原文百分数表示", "unit": "%", "value": 50.4, "previous": 49.0 }
+    ],
+    "consensus": null,
+    "revisions": null
+  },
+  {
+    "event": "CN-AFRE",
+    "period": "2026-Q1",
+    "agency": "中国人民银行",
+    "source": "https://www.pbc.gov.cn/goutongjiaoliu/113456/113469/2026041311133582598/index.html",
+    "locator": "一季度金融统计数据报告，第一、二节及注 1、2",
+    "date": "2026-04-13",
+    "zone": "Asia/Shanghai",
+    "time": "17:00",
+    "timeBasis": "page",
+    "vintage": "initial",
+    "observations": [
+      { "measure": "社会融资规模增量", "basis": "1 至 3 月累计", "unit": "万亿元", "value": 14.83, "previous": null },
+      { "measure": "社会融资规模存量", "basis": "3 月末余额", "unit": "万亿元", "value": 456.46, "previous": null }
+    ],
+    "consensus": null,
+    "revisions": null
+  },
+  {
+    "event": "EA-HICP",
+    "period": "2026-03",
+    "agency": "Eurostat",
+    "source": "https://ec.europa.eu/eurostat/en/web/products-euro-indicators/w/2-31032026-ap",
+    "locator": "Euro area annual inflation，首段及分项表",
+    "date": "2026-03-31",
+    "zone": "Europe/Luxembourg",
+    "time": "11:00",
+    "timeBasis": "schedule",
+    "vintage": "flash",
+    "observations": [
+      { "measure": "欧元区 HICP", "basis": "全部项目同比", "unit": "%", "value": 2.5, "previous": 1.9 }
+    ],
+    "consensus": null,
+    "revisions": null
+  },
+  {
+    "event": "EA-HICP",
+    "period": "2026-03",
+    "agency": "Eurostat",
+    "source": "https://ec.europa.eu/eurostat/en/web/products-euro-indicators/w/2-16042026-ap",
+    "locator": "全部项目年率表、首段和对 3 月 31 日初值的说明",
+    "date": "2026-04-16",
+    "zone": "Europe/Luxembourg",
+    "time": "11:00",
+    "timeBasis": "schedule",
+    "vintage": "full",
+    "observations": [
+      { "measure": "欧元区 HICP", "basis": "全部项目同比", "unit": "%", "value": 2.6, "previous": 1.9 }
+    ],
+    "consensus": null,
+    "revisions": [{ "period": "2026-03", "before": 2.5, "after": 2.6, "unit": "%" }]
+  },
+  {
+    "event": "JP-GDP",
+    "period": "2026-Q1",
+    "agency": "日本内阁府 ESRI",
+    "source": "https://www.esri.cao.go.jp/en/sna/data/sokuhou/files/2026/qe261/pdf/gaiyou2611_e.pdf",
+    "locator": "第 1 页，实际 GDP，季度变化与折年率",
+    "date": "2026-05-19",
+    "zone": "Asia/Tokyo",
+    "time": "08:50",
+    "timeBasis": "schedule",
+    "vintage": "first",
+    "observations": [
+      { "measure": "实际 GDP", "basis": "季调环比", "unit": "%", "value": 0.5, "previous": 0.2 },
+      { "measure": "实际 GDP", "basis": "季调环比折年", "unit": "%", "value": 2.1, "previous": null }
+    ],
+    "consensus": null,
+    "revisions": null
+  },
+  {
+    "event": "JP-GDP",
+    "period": "2026-Q1",
+    "agency": "日本内阁府 ESRI",
+    "source": "https://www.esri.cao.go.jp/en/sna/data/sokuhou/files/2026/qe261_2/pdf/gaiyou2612_e.pdf",
+    "locator": "第 1 页，实际 GDP 一次与二次速报对照表",
+    "date": "2026-06-08",
+    "zone": "Asia/Tokyo",
+    "time": "08:50",
+    "timeBasis": "schedule",
+    "vintage": "second",
+    "observations": [
+      { "measure": "实际 GDP", "basis": "季调环比", "unit": "%", "value": 0.5, "previous": null },
+      { "measure": "实际 GDP", "basis": "季调环比折年", "unit": "%", "value": 1.8, "previous": null }
+    ],
+    "consensus": null,
+    "revisions": [{ "period": "2026-Q1", "basis": "季调环比折年", "before": 2.1, "after": 1.8, "unit": "%" }]
+  }
+]

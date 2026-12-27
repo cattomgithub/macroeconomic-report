@@ -1,0 +1,66 @@
+{
+  "code": "M0017126",
+  "day": "2026-12-31",
+  "consensus": null,
+  "surveyCutoff": null,
+  "confirmsFirstRelease": false,
+  "period": "2026-12",
+  "publishAt": "2026-12-31T09:30:00+08:00",
+  "wind": {
+    "source": "Wind Alice 万得金融数据服务",
+    "receivedAt": "2026-12-27T17:51:14.903Z",
+    "forecast": 49.45,
+    "panel": {
+      "source": "Wind Alice 万得金融数据服务",
+      "receivedAt": "2026-12-27T17:51:20.160Z",
+      "ms": 862,
+      "confirmsFirstRelease": false,
+      "consensus": null,
+      "result": "panel_observed",
+      "period": "2026-12",
+      "value": 49.45,
+      "max": 49.7,
+      "min": 49,
+      "institutions": 4,
+      "updateDates": {
+        "M0331594": "20261208",
+        "M0341791": "20261208",
+        "M0341809": "20261208",
+        "M0341845": "20261208"
+      },
+      "surveyCutoff": null,
+      "constituentsVerified": false
+    }
+  },
+  "crossCheck": "compared",
+  "futunn": {
+    "calendar": {
+      "indicatorId": 534,
+      "forecast": 49.5,
+      "receivedAt": "2026-12-27T17:51:18.306Z"
+    },
+    "macro": {
+      "indicatorId": 1003000042,
+      "forecast": 49.3,
+      "receivedAt": "2026-12-27T17:51:18.702Z"
+    },
+    "conflict": true,
+    "preRelease": true
+  },
+  "result": "wind_panel_matched",
+  "auditKind": "pre_release_observation",
+  "agencyOfActual": "国家统计局",
+  "calendarPredictionKey": "M0017126.forecast",
+  "windSeries": {
+    "value": "M0331594",
+    "max": "M0341791",
+    "min": "M0341809",
+    "institutions": "M0341845"
+  },
+  "futunnPredictionKeys": {
+    "calendar": "quote_economic_calendar_search.predictive",
+    "macro": "quote_macro_indicator_history.predict_value"
+  },
+  "futunnUpstream": null,
+  "independentSurveyCount": null
+}

@@ -1,0 +1,140 @@
+import Fastify from 'fastify'
+import { drizzle } from 'drizzle-orm/node-sqlite'
+import { and, eq, lte } from 'drizzle-orm'
+import { dataset, openReader } from './db.ts'
+import { forecastsAt, instant, observationAt, observationsByScope, validPeriod } from './data/store.ts'
+import { indicators, releases } from './data/tables.ts'
+import { getJob } from './jobs.ts'
+import { listReports, readReport } from './reports.ts'
+import { coverage, matrix, summarize } from './collection/coverage.ts'
+import { calculate } from './collection/derived.ts'
+import { recentQuality } from './collection/pipeline.ts'
+import { previewAt } from './collection/previews.ts'
+import { evidenceAt } from './collection/evidence.ts'
+
+type Period = { period: string }
+type Cutoff = { asOf?: string }
+function cutoff(value?: string) {
+  if (value === undefined) return new Date().toISOString()
+  if (typeof value !== 'string') return null
+  try {
+    return instant(value.replace(/(T\d\d:\d\d:\d\d)Z$/, '$1.000Z'))
+  } catch {
+    return null
+  }
+}
+
+// No worker, model, write connection or third-party credentials in this process.
+export function buildApi(path: string) {
+  const db = openReader(path)
+  const mode = dataset(db)
+  const orm = drizzle({ client: db })
+  const app = Fastify({ logger: false })
+  app.addHook('onClose', async () => db.close())
+  app.addHook('onRequest', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store')
+    reply.header('X-Report-Dataset', mode)
+  })
+  app.setErrorHandler((_error, _request, reply) => reply.code(500).send({ error: 'read_failed' }))
+  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }))
+
+  app.get<{ Querystring: Cutoff }>('/api/reports', ({ query }, reply) => {
+    const asOf = cutoff(query.asOf)
+    if (!asOf) return reply.code(400).send({ error: 'invalid_cutoff' })
+    return { dataset: mode, reports: listReports(db, asOf) }
+  })
+  app.get<{ Params: { id: string }, Querystring: { version?: string } & Cutoff }>(
+    '/api/reports/:id', ({ params, query }, reply) => {
+      const asOf = cutoff(query.asOf)
+      if (!asOf) return reply.code(400).send({ error: 'invalid_cutoff' })
+      const v = query.version
+      if (v !== undefined && (typeof v !== 'string' || !/^[1-9]\d*$/.test(v) || !Number.isSafeInteger(Number(v)))) {
+        return reply.code(400).send({ error: 'invalid_version' })
+      }
+      const report = readReport(db, params.id, v ? Number(v) : undefined, asOf)
+      if (!report) return reply.callNotFound()
+      return { dataset: mode, report }
+    })
+
+  app.get('/api/indicators', () => ({
+    dataset: mode,
+    indicators: orm.select().from(indicators).orderBy(indicators.id, indicators.validFrom)
+      .all().map(i => ({ ...i, validFrom: i.validFrom || null })),
+  }))
+  app.get('/api/coverage', () => ({ dataset: mode, totals: summarize(coverage), matrix, coverage }))
+  app.get('/api/quality', () => ({ dataset: mode, rows: recentQuality(db) }))
+  app.get<{ Params: { metric: string }, Querystring: Period & Cutoff & { window?: string } }>(
+    '/api/derived/:metric', ({ params, query }, reply) => {
+      const asOf = cutoff(query.asOf)
+      const window = query.window
+      if (!asOf || !validPeriod(query.period)) return reply.code(400).send({ error: 'invalid_period_or_cutoff' })
+      if (window !== undefined && (typeof window !== 'string' || !/^[1-9]\d{0,2}$/.test(window)
+        || !/^(trend|percentile)\./.test(params.metric))) return reply.code(400).send({ error: 'invalid_window' })
+      db.exec('BEGIN')
+      try {
+        const result = calculate(db, params.metric, query.period, asOf, window ? Number(window) : undefined)
+        if (result.value === null) {
+          if (result.reason === 'unknown_metric') return reply.callNotFound()
+          if (result.reason === 'invalid_window') return reply.code(400).send({ error: result.reason })
+        }
+        return { dataset: mode, asOf, metric: params.metric, period: query.period, ...result }
+      } finally {
+        db.exec('ROLLBACK')
+      }
+    })
+  app.get<{ Params: { id: string }, Querystring: Period & Cutoff & { scope?: string } }>(
+    '/api/observations/:id', ({ params, query }, reply) => {
+      const asOf = cutoff(query.asOf)
+      if (!asOf || !validPeriod(query.period)) return reply.code(400).send({ error: 'invalid_period_or_cutoff' })
+      if (query.scope !== undefined && (typeof query.scope !== 'string' || !query.scope.trim() || query.scope.length > 120)) {
+        return reply.code(400).send({ error: 'invalid_scope' })
+      }
+      db.exec('BEGIN')
+      try {
+        const fact = observationAt(db, params.id, query.period, asOf, query.scope)
+        if (!fact) {
+          const all = !query.scope && observationsByScope(db, params.id, query.period, asOf)
+          return all ? { dataset: mode, asOf, ...all } : reply.callNotFound()
+        }
+        const { validFrom, scope, ...value } = fact.observation
+        const observation = scope ? { ...value, scope } : value
+        return { dataset: mode, asOf, ...fact, observation, indicator: { ...fact.indicator, validFrom: validFrom || null } }
+      } finally { db.exec('ROLLBACK') }
+    })
+
+  app.get<{ Params: Period & { family: string }, Querystring: Cutoff }>(
+    '/api/events/:family/:period', ({ params, query }, reply) => {
+      const { family, period } = params
+      const asOf = cutoff(query.asOf)
+      if (!asOf || !validPeriod(period)) return reply.code(400).send({ error: 'invalid_period_or_cutoff' })
+      db.exec('BEGIN')
+      try {
+        const rows = orm.select().from(releases).where(and(eq(releases.family, family),
+          eq(releases.period, period), lte(releases.knownAt, asOf))).orderBy(releases.knownAt).all()
+        // Show provenance, not raw vendor observations or panel details.
+        const forecasts = forecastsAt(db, family, period, asOf).map(f => ({
+          indicatorId: f.indicatorId, sourceId: f.sourceId, series: f.series, kind: f.kind,
+          capturedAt: f.capturedAt, surveyCutoff: f.surveyCutoff, plannedAt: f.plannedAt,
+        }))
+        const preview = previewAt(db, family, period, asOf)
+        const evidence = evidenceAt(db, family, period, asOf)
+        if (!rows.length && !forecasts.length && !preview.receipts.length && !evidence.length) return reply.callNotFound()
+        return { dataset: mode, family, period, asOf, releases: rows, forecasts, ...preview, evidence }
+      } finally {
+        db.exec('ROLLBACK')
+      }
+    })
+
+  app.get<{ Params: { key: string } }>('/api/jobs/:key', ({ params }, reply) => {
+    const job = getJob(db, params.key)
+    return job ? { dataset: mode, job } : reply.callNotFound()
+  })
+  return app
+}
+
+if (import.meta.main) {
+  if (process.argv.length !== 3) throw new Error('npm start -- FILE')
+  const app = buildApi(process.argv[2])
+  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void app.close())
+  console.log(await app.listen({ host: '127.0.0.1', port: 3100 }))
+}

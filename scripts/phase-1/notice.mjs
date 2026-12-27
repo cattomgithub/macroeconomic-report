@@ -93,7 +93,7 @@ export async function checkNotices(args = [], request = fetch, now = Date.now) {
   return result
 }
 
-if (process.argv[1] && (process.argv[1] === '-' || import.meta.url === pathToFileURL(process.argv[1]).href)) {
+if (process.argv[1] && (process.argv[1] === '-' ? import.meta.main : import.meta.url === pathToFileURL(process.argv[1]).href)) {
   try {
     const result = await checkNotices(process.argv.slice(2))
     console.log(JSON.stringify(result))

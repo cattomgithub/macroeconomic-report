@@ -171,7 +171,7 @@ function macRead(script, args) {
   return r.stdout
 }
 
-async function fromMac(args, { readMac = macRead, now = Date.now } = {}) {
+async function fromMac(args, { readMac = macRead, now = Date.now, crossTarget } = {}) {
   const [, host, kind, country, day] = args
   if (args.length !== 5 || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(host) ||
       !['events', 'indicators'].includes(kind) || !['中国', '美国'].includes(country) ||
@@ -193,6 +193,7 @@ async function fromMac(args, { readMac = macRead, now = Date.now } = {}) {
   const targets = kind === 'events' ? ['fomc'] : new Set(primary.rows.filter(supported).map(r => series[r.edbIndexCode][2]))
   const evidence = []
   for (const target of targets) {
+    if (crossTarget && target !== crossTarget) continue
     try {
       const data = await readMac('./mac-session.sh', [host, 'futunn-cross', target, day])
       evidence.push(data.trim())

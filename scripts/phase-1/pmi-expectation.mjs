@@ -42,7 +42,7 @@ export function pmiExpectation(snapshot, { now = Date.now(), publishedAt } = {})
     consensus: null }
 }
 
-function difference(actual, forecast) {
+export function difference(actual, forecast) {
   if (forecast == null) return null
   // Integer millionths preserve decimal subtraction, including zero and both endpoints.
   const points = (Math.round(actual * 1e6) - Math.round(forecast * 1e6)) / 1e6

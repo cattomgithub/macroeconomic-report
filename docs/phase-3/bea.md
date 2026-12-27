@@ -1,0 +1,33 @@
+# 美国实际 GDP、PCE 与货物和服务贸易
+
+数据来自 U.S. Bureau of Economic Analysis（BEA），贸易数据由 U.S. Census Bureau 和 BEA 联合发布。依据 [BEA 使用说明](https://www.bea.gov/about/policies-and-information/linking)保留机构与原稿链接，仅摘录统计数值和必要定位。[BEA National Accounts 历史归档](https://apps.bea.gov/histdata/histChildLevels.html?HMI=7&oldDiv=National%20Accounts)说明该库仅供研究，历史估计可能已被修订。本次采用公开定日新闻稿和对应发布版的表格，不需要 API 密钥。
+
+## 实际 GDP 与贡献
+
+[采集器](../../server/collection/bea.ts)逐版核对稿件标题、统计季、解禁时间与主表的季调环比折年率（SAAR）。[工作表解析](../../server/collection/beaTables.ts)读取同一发布日期的 NIPA 1.1.2 季表 `T10102-Q`，要求原表发布日期、期末季度、行号、序列码、单位和 GDP 总增速与本期原稿一致。第 1 行为增速，第 2、11、15 行为对实际 GDP 增长的贡献。表中的 `previous` 取本版上季列。GDP 总增速的 `before` 取本次原稿中同季上一版列，分项修订需对照各版本。若工作簿尚未归档，保留已核实的总增速，分项待同步。
+
+| 2026 年一季度版本 | 美东解禁时刻 | GDP 折年率 | 个人消费贡献 | 设备投资贡献 | 净出口贡献 | 同版工作簿 |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| [初值](https://www.bea.gov/news/2026/gdp-advance-estimate-1st-quarter-2026) | 4 月 30 日 08:30 EDT | 2.0% | 1.08 个百分点 | 0.88 个百分点 | −1.30 个百分点 | [4 月 30 日归档](https://apps.bea.gov/HistData/Files/Releases/GDP_and_PI/2026/Q1/Advance_April-30-2026/Section1all_xls.xlsx) |
+| [第二次估计](https://www.bea.gov/news/2026/gdp-second-estimate-and-corporate-profits-1st-quarter-2026) | 5 月 28 日 08:30 EDT | 1.6% | 0.95 个百分点 | 0.88 个百分点 | −1.25 个百分点 | [5 月 28 日归档](https://apps.bea.gov/HistData/Files/Releases/GDP_and_PI/2026/Q1/Second_May-28-2026/Section1all_xls.xlsx) |
+| [第三次估计](https://www.bea.gov/news/2026/gdp-third-estimate-industries-corporate-profits-state-gdp-and-state-personal-income-1st) | 6 月 25 日 08:30 EDT | 2.1% | 0.37 个百分点 | 0.81 个百分点 | −0.37 个百分点 | [6 月 25 日归档](https://apps.bea.gov/HistData/Files/Releases/GDP_and_PI/2026/Q1/Third_June-25-2026/Section1all_xls.xlsx) |
+
+上述三项只覆盖部分增长贡献，不应相加为 GDP 总增速。三次估计后若有年度更新，原稿和归档仍按原发布日期保留，不追认后续现行序列为第三次估计。
+
+## 月度数据
+
+- [2026 年 3 月个人收入与支出](https://www.bea.gov/news/2026/personal-income-and-outlays-march-2026)于 4 月 30 日 08:30 EDT 解禁。PCE 物价指数环比 0.7%、同比 3.5%，剔除食品能源后分别为 0.3%、3.2%。环比按月变化，正文和表格须一致。上月环比均为 0.4%，稿内未列同比前值，留空。[BEA 口径说明](https://www.bea.gov/news/pio-release-additional-information)区分月度变化与金额的季调折年水平。
+- [3 月货物和服务贸易](https://www.bea.gov/news/2026/us-international-trade-goods-and-services-march-2026)于 5 月 5 日 08:30 EDT 解禁。[当次工作簿](https://www.bea.gov/sites/default/files/2026-05/trad0326.xlsx) Exhibit 1 中当月季调出口、进口和差额为 320,859、381,165、−60,307 百万美元。分别与原稿十亿美元摘要核对，金额按国际收支口径，未经价格调整。出口减进口与公布差额相差 1 百万美元，符合表内取整说明，保留原差额。跳过累计行，前值取同表明确标为修订的相邻月。
+
+## 验证与限制
+
+2026 年 12 月 28 日北京时间完成真实回放，样本仅保留 5 份发布的 19 条观测。原稿解禁时刻按美东时区核对，另记实际读取和完成核验时间。历史回填不能证明系统当时已看到发布。另以真实原稿验证了 2025 年四季度初值及 12 月跨年贸易和 PCE、2026 年三季度全部三版及 11 月 PCE、10 月贸易。未确认其他年份及版式。网址变更、合并期、缺少可核对的精确变化值或表头不匹配时不推测数据，403、429 立即停止，不用 FRED 补齐。
+
+[工作簿读取器](../../server/collection/workbook.ts)限制 HTTPS、重定向、响应长度和超时。压缩体上限 8 MiB，预检 ZIP 目录声明的总大小不超过 64 MiB、条目不超过 512 个、单项不超过 16 MiB。只读指定工作表，拒绝宏字段，不写文件。按 npm 元数据核对的 `read-excel-file` 9.3.32 为 MIT，支持 Node 18 以上，2026-12-22 更新，解包约 2.25 MB。目录检查复用其已有的 `fflate` 0.8.4。两者均仅用于服务端，不进入浏览器。
+
+第一条离线复测，第二条读取真实原稿及工作簿并输出发布数，不写库。
+
+```sh
+node_modules/.bin/vitest run tests/phase-3/bea.test.ts --reporter=verbose
+node --input-type=module -e "import {fetchUsGdp,fetchPce,fetchUsTrade} from './server/collection/bea.ts'; console.log((await fetchUsGdp('2026-Q1')).length,(await fetchPce('2026-03')).length,(await fetchUsTrade('2026-03')).length)"
+```

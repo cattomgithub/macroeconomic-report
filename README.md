@@ -1,6 +1,40 @@
 # macroeconomic-report
 Macroeconomic Report
 
+## 第三阶段
+
+[P0 与 P1 最新验收记录](docs/phase-3/p0-p1.md)覆盖发布前预期、非农修订、四大经济体外贸、就业消费及中国政策利率。查看[逐项覆盖矩阵](docs/phase-3/coverage.md)或运行 `npm run collect -- coverage`。现有数据库先备份，再执行 `npm run db -- migrate 文件路径 live`，回放库用 `replay` 标记。
+
+[Idea.md](Idea.md) 用于核对指标清单。出刊时间、阅读顺序、页面设计和独立审阅流程以[已确认的规划](page://page_8bab8bf652c88191a006e4b777a1e313)为准。参见[覆盖矩阵](docs/phase-3/coverage.md)和[采集、回填与验收说明](docs/phase-3/README.md)。
+
+以下命令在 Node.js 24.22.3 或 26.15.1 下运行。安装后可离线复测，样本与实际采集分库。最后一条启动本机只读 JSON API，支持查阅[覆盖情况](http://127.0.0.1:3100/api/coverage)、[计算依据](http://127.0.0.1:3100/api/derived/us.ust.10y_2y?period=2026-04-10)和[近期采集记录](http://127.0.0.1:3100/api/quality)。
+
+```sh
+npm ci --ignore-scripts
+npm run collect -- demo
+npm run collect -- derive .local/phase3.sqlite us.ust.10y_2y 2026-04-10
+npm run test:phase3
+npm start -- .local/phase3.sqlite
+```
+
+联网回填和前台定时采集使用独立的 `live` 库。定时任务只读公开来源，未安装常驻服务。BLS 归档访问仍待站方回复，默认不联网重试美国 CPI 及非农。
+
+## 第二阶段
+
+已实现本机只读 API、指标与发布版本、独立审阅记录、后台任务以及 SQLite 迁移和恢复。参见[职责与验收记录](docs/phase-2/README.md)、[指标字典](docs/phase-2/dictionary.md)和[备份与隔离恢复](docs/phase-2/recovery.md)。
+
+在仓库根目录使用 Node.js 24.22.3 或 26.15.1。以下命令创建可重复运行的 `.local/replay.sqlite` 回放库，最后一条在前台启动只读 API。
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm test
+npm run replay
+npm start -- .local/replay.sqlite
+```
+
+启动后可查[报告列表](http://127.0.0.1:3100/api/reports)、[欧元区 HICP 首版](http://127.0.0.1:3100/api/reports/EA-HICP-2026-03?version=1)和[修订版](http://127.0.0.1:3100/api/reports/EA-HICP-2026-03?version=2)。返回 JSON。官方数字来自第一阶段，报告、任务时间和审阅结果均为模拟。回放不联网，不调用模型，不发布正式报告。
+
 ## 第一阶段
 
 经济日历以 **Wind 宏观专用 MCP 为主，富途只做交叉验证**。下列命令从开发机访问已经配置好的 Mac mini。日期按北京时间，运行时会使用两家数据服务的现有授权，不调用生成模型。

@@ -1,0 +1,34 @@
+{
+  "name": "macroeconomic-report",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.22.0 || >=26.0.0"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "npm run test:phase1 && vitest run tests",
+    "test:phase1": "node --test scripts/phase-1/*.test.mjs",
+    "test:phase2": "vitest run tests/*.test.ts",
+    "test:phase3": "vitest run tests/phase-3",
+    "collect": "node server/collect.ts",
+    "db": "node server/cli.ts",
+    "replay": "node server/replay.ts",
+    "start": "node server/api.ts"
+  },
+  "dependencies": {
+    "croner": "11.2.1",
+    "csv-parse": "7.0.3",
+    "drizzle-orm": "1.0.0-rc.6",
+    "fastify": "5.12.10",
+    "fflate": "0.8.4",
+    "read-excel-file": "9.3.32",
+    "jsdom": "31.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "@types/jsdom": "30.0.0"
+  }
+}

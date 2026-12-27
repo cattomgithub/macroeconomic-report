@@ -1,0 +1,116 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import type { DatabaseSync } from 'node:sqlite'
+import { inspect } from './cli.ts'
+import { dataset, openReader, openWriter } from './db.ts'
+import { replay } from './replay.ts'
+import { initializeCatalog } from './collection/catalog.ts'
+import { parseCpi } from './collection/cpi.ts'
+import { coverage, matrix, summarize } from './collection/coverage.ts'
+import { calculate } from './collection/derived.ts'
+import { collectBatch, recentQuality } from './collection/pipeline.ts'
+import { backfill, dailyPlan, runTasks, schedule, runSlot, blockedProviders, overnightCheck } from './collection/schedule.ts'
+import { captureSurvey, importPreview } from './collection/previews.ts'
+
+import { parseNfp } from './collection/bls.ts'
+import { blsCalendar } from './collection/blsCalendar.ts'
+import { jecSample, parseJecJobs } from './collection/blsJec.ts'
+import { original, saveCrossCheck, syncNotices } from './collection/evidence.ts'
+import { sampleBatches } from './collection/samples.ts'
+import { validPeriod } from './data/store.ts'
+
+const print = (value: unknown) => console.log(JSON.stringify(value, null, 2))
+export async function demo(db: DatabaseSync) {
+  if (dataset(db) !== 'replay') throw new Error('replay_database_required')
+  replay(db)
+  initializeCatalog(db)
+  for (const {feed, period, rows} of sampleBatches()) {
+    const result = await collectBatch(db, feed, period, 'sample', async () => rows)
+    if (result.issues.length || !['ok', 'skipped'].includes(result.status)) {
+      throw new Error('incomplete_sample:' + feed + ':' + result.issues[0]?.code)
+    }
+  }
+  for (const item of jecSample) saveCrossCheck(db, item)
+  return inspect(db)
+}
+
+const usage = 'npm run collect -- demo [DB] | coverage | quality DB | derive DB METRIC PERIOD [AS_OF] [WINDOW] | '
+  + 'backfill DB FEED FROM [TO] | cpi[-file] DB DATE PERIOD | nfp[-file] DB DATE PERIOD | once DB | watch DB | '
+  + 'calendar | notices DB | today DB overnight | jec-file DB PERIOD | '
+  + 'snapshot DB FILE | survey DB FILE'
+
+async function main() {
+  const [action, file, ...args] = process.argv.slice(2)
+  if (action === 'calendar' && !file) return print(blsCalendar)
+  if (action === 'coverage' && file === undefined) return print({ totals: summarize(coverage), matrix })
+  if (action === 'demo' && args.length === 0) {
+    const db = openWriter(file ?? '.local/phase3.sqlite', 'replay')
+    try { return print(await demo(db)) } finally { db.close() }
+  }
+  if (!file || !action) throw new Error(usage)
+  if ((action === 'snapshot' || action === 'survey') && args.length === 1) {
+    const data = JSON.parse(readFileSync(args[0], 'utf8'))
+    const db = openWriter(file)
+    try {
+      initializeCatalog(db)
+      return print(action === 'snapshot' ? importPreview(db, data) : captureSurvey(db, data))
+    } finally { db.close() }
+  }
+  if (action === 'quality' || action === 'derive') {
+    const db = openReader(file)
+    try {
+      if (action === 'quality' && !args.length) return print(recentQuality(db))
+      if (action === 'derive' && args.length >= 2 && args.length <= 4) {
+        const [metric, period, asOf = new Date().toISOString(), window] = args
+        return print(calculate(db, metric, period, asOf, window ? Number(window) : undefined))
+      }
+      throw new Error(usage)
+    } finally { db.close() }
+  }
+  const tasks = action === 'backfill' && (args.length === 2 || args.length === 3)
+    ? backfill(args[0], args[1], args[2]) : action === 'once' && !args.length ? dailyPlan(new Date())
+      : action === 'today' && args.length === 1 && args[0] === 'overnight' ? [overnightCheck()] : null
+  const bls = /^(cpi|nfp)(-file)?$/.test(action) && args.length === 2
+  if (!tasks && !bls && !(action === 'jec-file' && args.length === 1)
+    && !(['watch','notices'].includes(action) && args.length === 0)) throw new Error(usage)
+  const db = openWriter(file)
+  try {
+    initializeCatalog(db)
+    if (action === 'notices') return print(await syncNotices(db))
+    if (action === 'jec-file') {
+      const reference = parseJecJobs(args[0], readFileSync(0, 'utf8'))
+      return print({ inserted: saveCrossCheck(db, reference), confirmsRelease: false })
+    }
+    if (action === 'watch') {
+      const timer = schedule(db, print)
+      print({ nextUtc: timer.next })
+      await new Promise<void>(resolve => {
+        for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => resolve())
+      })
+      await timer.stop()
+      return
+    }
+    const slot = runSlot(new Date(), 'manual')
+    let results
+    if (tasks) {
+      results = await runTasks(db, tasks, slot)
+    } else {
+      const [date, period] = args
+      if (!validPeriod(date) || date.length !== 10 || !validPeriod(period) || period.includes('Q')
+        || period.length !== 7 || period >= date.slice(0, 7)) throw new Error('invalid_date')
+      const feed = action.startsWith('nfp') ? 'nfp' : 'cpi'
+      const text = action.endsWith('-file') ? readFileSync(0, 'utf8') : null
+      if (text === null && blockedProviders(db, slot).has('bls')) throw new Error('source_paused')
+      const key = text === null ? slot + ':' + date : date + '-' + createHash('sha256').update(text).digest('hex')
+      results = [await collectBatch(db, feed, period, key, async () => {
+        if (text === null) return original(feed, period, fetch, date)
+        const parse = feed === 'cpi' ? parseCpi : parseNfp
+        return [parse(date, period, text)]
+      })]
+    }
+    print(results)
+    if (results.some(r => r.issues.length || !['ok', 'skipped'].includes(r.status))) process.exitCode = 1
+  } finally { db.close() }
+}
+
+if (import.meta.main) await main()

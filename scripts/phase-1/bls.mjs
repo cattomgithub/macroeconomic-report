@@ -245,7 +245,7 @@ export function matchesSample(parsed, sample, { allowMissingPreviousCore = false
       y.previousCore === sample.observations[3].previous))
 }
 
-if (process.argv[1] && (process.argv[1] === '-' || import.meta.url === pathToFileURL(process.argv[1]).href)) {
+if (process.argv[1] && (process.argv[1] === '-' ? import.meta.main : import.meta.url === pathToFileURL(process.argv[1]).href)) {
   const [mode, event, date, period] = process.argv.slice(2)
   try {
     let result

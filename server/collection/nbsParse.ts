@@ -33,6 +33,8 @@ export function target(family: NbsFamily, period: string) {
   const next = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7)
   const label = year + '年' + month + '月'
   const quarterLabel = quarters[quarter - 1] + '季度'
+  const gdpLabels = quarter === 2 ? [quarterLabel, quarterLabel + '和上半年']
+    : [quarterLabel + (quarter === 4 ? '和全年' : '')]
   const activityLabel = ({ 3: '一季度', 6: '上半年', 9: '前三季度', 12: year + '年' } as Record<number, string>)[month]
     ?? month + '月份'
   const matches = (name: string) => {
@@ -41,9 +43,15 @@ export function target(family: NbsFamily, period: string) {
       case 'CN-PMI': return title === label + '中国采购经理指数运行情况'
       case 'CN-CPI': return title.startsWith(label + '份居民消费价格同比')
       case 'CN-PPI': return title.startsWith(label + '份工业生产者出厂价格同比')
-      case 'CN-GDP': return title === year + '年' + quarterLabel + (quarter === 4 ? '和全年' : '') + '国内生产总值初步核算结果'
-      case 'CN-ACTIVITY': return title.startsWith(activityLabel) && /经济(运行|实现|发展|总体|保持|稳|延续)/.test(title)
-      case 'CN-INFRA': return title === year + '年' + (month === 12 ? '' : '1—' + month + '月份') + '全国固定资产投资基本情况'
+      case 'CN-GDP': return gdpLabels.some(q => title === year + '年' + q + '国内生产总值初步核算结果')
+      case 'CN-ACTIVITY': return (title.startsWith(activityLabel) ||
+        (month >= 3 && month % 3 !== 0 && title.startsWith('1—' + month + '月份'))) &&
+        /经济(运行|实现|发展|总体|保持|稳|延续)/.test(title)
+      case 'CN-INFRA': {
+        const span = month === 12 ? '' : '1—' + month + '月份'
+        const end = /^(.+)全国固定资产投资(基本情况|增长\d+\.\d%)$/.exec(title)
+        return !!end && (end[1] === year + '年' + span || (month === 6 && end[1] === year + '年上半年'))
+      }
     }
   }
   return { period, year, month, next, label, quarter, quarterLabel, matches }
@@ -78,7 +86,7 @@ function number(cell: string) {
   return Number(cell)
 }
 
-function pmi(a: Article, t: Target): Values {
+function pmi(a: Article, t: Target, historical = false): Values {
   const previous = t.month === 1 ? t.year - 1 + '年12月' : t.year + '年' + (t.month - 1) + '月'
   function series(caption: string, headers: string[], indexes: number[]) {
     const rows = table(a, caption + '（经季节调整）')
@@ -86,7 +94,15 @@ function pmi(a: Article, t: Target): Values {
     check(start > 0 && isDeepStrictEqual(rows.slice(0, start).flat().filter(Boolean), ['单位：%', ...headers]))
     const latest = row(rows, t.label, headers.length + 1)
     const prior = row(rows, previous, headers.length + 1)
-    check(rows.at(-1) === latest && rows.at(-2) === prior)
+    if (historical) {
+      // A year-end table contains last December, then Jan–Dec in order.
+      // Check every label, including months outside the requested pair.
+      const observations = rows.slice(start)
+      check(observations.length === 13 && observations[0][0] === (t.year - 1) + '年12月' &&
+        observations.slice(1).every((r,i) => r[0] === t.year + '年' + (i + 1) + '月'))
+    } else {
+      check(rows.at(-1) === latest && rows.at(-2) === prior)
+    }
     return indexes.map((i): [number, number] => {
       const pair: [number, number] = [number(latest[i]), number(prior[i])]
       check(pair.every(v => v >= 0 && v <= 100))
@@ -99,8 +115,10 @@ function pmi(a: Article, t: Target): Values {
     ['新出口订单', '进口', '采购量', '主要原材料购进价格', '出厂价格', '产成品库存', '在手订单', '生产经营活动预期'], [5])
   const [services] = series('表3中国非制造业主要分类指数',
     ['商务活动', '新订单', '投入品价格', '销售价格', '从业人员', '业务活动预期'], [1])
-  const lead = unique([...a.text.matchAll(/(\d{1,2})月份，非制造业商务活动指数为(\d+\.\d)%/g)])
-  check(+lead[1] === t.month && +lead[2] === services[0])
+  if (!historical) {
+    const lead = unique([...a.text.matchAll(/(\d{1,2})月份，非制造业商务活动指数为(\d+\.\d)%/g)])
+    check(+lead[1] === t.month && +lead[2] === services[0])
+  }
   return {
     'cn.pmi.manufacturing': headline, 'cn.pmi.output': output, 'cn.pmi.orders': orders,
     'cn.pmi.output_prices': prices, 'cn.pmi.nonmanufacturing': services,
@@ -128,24 +146,31 @@ function prices(a: Article, t: Target, cpi: boolean, title: string): Values {
     : { 'cn.ppi.yoy': value }
 }
 
-function gdp(a: Article, t: Target): Values {
-  const quarter = t.quarterLabel
-  const summary = table(a, '表1' + t.year + '年' + quarter + (t.quarter === 4 ? '和全年' : '') + 'GDP初步核算数据')
-  check(summary[0][2] === '比上年同期增长（%）' && a.text.includes('增长速度按不变价计算'))
-  if (t.quarter > 1) check(summary[1][0] === quarter && summary[1][2] === quarter)
-  const change = row(summary, 'GDP', t.quarter === 1 ? 3 : 5)
+function gdpRates(a: Article, t: Target, historical = false) {
   function rates(caption: string): [number, number] {
     const rows = table(a, caption)
     check(rows[0][0] === '单位：%' && isDeepStrictEqual(rows[1], ['年份', '1季度', '2季度', '3季度', '4季度']))
     const current = row(rows, String(t.year), 5)
     const last = t.quarter === 1 ? row(rows, String(t.year - 1), 5)[4] : current[t.quarter - 1]
-    check(current.slice(t.quarter + 1).every(v => !v))
+    if (historical) current.slice(1).forEach(number)
+    else check(current.slice(t.quarter + 1).every(v => !v))
     return [number(current[t.quarter]), number(last)]
   }
-  const yoy = rates('表2GDP同比增长速度')
-  check(yoy[0] === number(change[t.quarter === 1 ? 2 : 3]))
   check(a.text.includes('环比增长速度为经季节调整后与上一季度对比的增长速度'))
-  return { 'cn.gdp.yoy': yoy, 'cn.gdp.qoq': rates('表3GDP环比增长速度') }
+  return { 'cn.gdp.yoy': rates('表2GDP同比增长速度'), 'cn.gdp.qoq': rates('表3GDP环比增长速度') }
+}
+
+function gdp(a: Article, t: Target, title: string): Values {
+  const quarter = t.quarterLabel
+  // The half-year publication may mention both Q2 and H1. Match its caption
+  // to the verified title, then read only the quarter columns below.
+  const summary = table(a, '表1' + title.replace(/国内生产总值初步核算结果$/, 'GDP初步核算数据'))
+  check(summary[0][2] === '比上年同期增长（%）' && a.text.includes('增长速度按不变价计算'))
+  if (t.quarter > 1) check(summary[1][0] === quarter && summary[1][2] === quarter)
+  const change = row(summary, 'GDP', t.quarter === 1 ? 3 : 5)
+  const rates = gdpRates(a,t)
+  check(rates['cn.gdp.yoy'][0] === number(change[t.quarter === 1 ? 2 : 3]))
+  return rates
 }
 
 function activity(a: Article, t: Target): Values {
@@ -186,7 +211,9 @@ function narrowInvestment(a: Article, t: Target): Values {
   const values = [...a.text.matchAll(match)]
   if (!values.length) return {}
   check(!a.text.includes('基础设施投资包括电力、热力生产和供应业'))
-  check(t.month === 12 || a.text.replaceAll('-', '—').includes('1—' + t.month + '月份，全国固定资产投资（不含农户）'))
+  check((t.month === 12 && a.text.includes(t.year + '年，全国固定资产投资（不含农户）')) ||
+    a.text.replaceAll('-', '—').includes('1—' + t.month + '月份，全国固定资产投资（不含农户）') ||
+    (t.month === 6 && a.text.includes('上半年，全国固定资产投资（不含农户）')))
   return { 'cn.investment.infrastructure': growth(unique(values)[1]) }
 }
 
@@ -204,44 +231,55 @@ export function makeRelease(family: NbsFamily, period: string, url: string, rele
 }
 
 function extractTable(el: HTMLTableElement): Table {
-  // The caption precedes the optional editor wrapper. Skip spacer paragraphs.
-  const container = el.parentElement?.classList.contains('ue_table') ? el.parentElement : el
+  // In 2024 one editor container held the whole article. Newer pages can
+  // wrap a single table. Only skip a wrapper if it holds just the table.
+  const parent = el.parentElement
+  const container = parent?.classList.contains('ue_table') && parent.childElementCount === 1 ? parent : el
   let label = container.previousElementSibling
-  while (label && (label.localName !== 'p' || !compact(label.textContent))) label = label.previousElementSibling
+  while (label && !compact(label.textContent)) label = label.previousElementSibling
   const rows = Array.from(el.rows, tr => Array.from(tr.cells, td => compact(td.textContent)))
   return { caption: compact(label?.textContent ?? ''), rows }
 }
 
 export async function parseNbs(family: NbsFamily, period: string, url: string, html: string,
-  observedAt = new Date().toISOString()): Promise<Release[]> {
+  observedAt = new Date().toISOString(), historicalPeriod?: string): Promise<Release[]> {
   try {
     const t = target(family, period)
+    const past = historicalPeriod === undefined ? null : target(family,historicalPeriod)
+    if (past) check(past.period < period && past.year >= 2024 && past.year <= 2025 &&
+      ((family === 'CN-PMI' && t.month === 12 && t.year === past.year) ||
+       (family === 'CN-GDP' && period === '2026-Q3')))
     const day = articleDay(url)
     check(day.startsWith(t.next) || (family === 'CN-PMI' && day.startsWith(period)))
     check(typeof html === 'string' && Buffer.byteLength(html) <= 2_097_152)
     const doc = htmlDocument(html)
     const meta = (name: string) => unique([...doc.querySelectorAll<HTMLMetaElement>('meta[name="' + name + '"]')]).content
-    const title = compact(meta('ArticleTitle'))
+    const legacy = family === 'CN-INFRA' && period === '2024-05' &&
+      url === 'https://www.stats.gov.cn/sj/zxfb/202406/t20240617_1954714.html' &&
+      !doc.querySelector('meta[name="ArticleTitle"],meta[name="PubDate"]')
+    const times = doc.body.textContent.match(/20\d\d\/\d\d\/\d\d\s+\d\d:\d\d/g)
+    const title = legacy ? compact(doc.title).replace(/-国家统计局$/, '') : compact(meta('ArticleTitle'))
     check(t.matches(title) && compact(unique([...doc.querySelectorAll('title')]).textContent).replace(/-国家统计局$/, '') === title)
     check([...doc.querySelectorAll('h1')].every(e => !compact(e.textContent) || compact(e.textContent) === title))
-    const pub = meta('PubDate')
+    const pub = legacy ? unique(times ?? []) : meta('PubDate')
     check(/^20\d\d\/\d\d\/\d\d (?:[01]\d|2[0-3]):[0-5]\d$/.test(pub)
       && pub.replaceAll('/', '-').startsWith(day))
-    const times = doc.body.textContent.match(/20\d\d\/\d\d\/\d\d\s+\d\d:\d\d/g)
     check(times?.length && times.every(v => v.replace(/\s+/, ' ') === pub))
     const releasedAt = new Date(day + 'T' + pub.slice(11) + ':00+08:00').toISOString()
     check(new Date(observedAt).toISOString() === observedAt && releasedAt <= observedAt && Date.parse(observedAt) <= Date.now())
 
+    const history: Values[] = []
     const copies = Array.from(doc.querySelectorAll('.trs_editor_view'), root => {
       const text = compact(root.textContent)
       const tables = Array.from(root.querySelectorAll('table'), extractTable)
       const article = { text, tables }
+      if (past) history.push(family === 'CN-PMI' ? pmi(article,past,true) : gdpRates(article,past,true))
       switch (family) {
         case 'CN-PMI': return pmi(article, t)
         case 'CN-CPI': case 'CN-PPI': return prices(article, t, family === 'CN-CPI', title)
         case 'CN-ACTIVITY': return activity(article, t)
         case 'CN-INFRA': return narrowInvestment(article, t)
-        case 'CN-GDP': return gdp(article, t)
+        case 'CN-GDP': return gdp(article, t, title)
       }
     })
     const [values] = copies
@@ -253,6 +291,13 @@ export async function parseNbs(family: NbsFamily, period: string, url: string, h
       const verified = await fetchPmiRelease(period, day, options)
       const pair = values['cn.pmi.manufacturing']
       check('value' in verified && verified.result === 'verified' && Array.isArray(pair) && verified.value === pair[0])
+    }
+    if (past) {
+      check(history.length && history.every(v => isDeepStrictEqual(v,history[0])))
+      const row = makeRelease(family,past.period,url,releasedAt,observedAt,history[0])
+      const tables = family === 'CN-PMI' ? '季调表 1 至表 3' : '表 2 当季同比、表 3 季调环比'
+      return [{ ...row, vintage: 'historical.' + period,
+        locator: '引自国家统计局网站 www.stats.gov.cn，' + period + ' 原稿' + tables + '，历史表列 ' + past.period }]
     }
     return Object.keys(values).length ? [makeRelease(family, period, url, releasedAt, observedAt, values)] : []
   } catch {

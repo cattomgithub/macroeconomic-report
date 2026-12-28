@@ -1,5 +1,6 @@
 import type { Observation, Release } from '../data/types.ts'
 import { checkTradingDate, csvRows, localDate, validateMonth } from './csv.ts'
+import { calendarDay, jgbEarliest } from './historyCalendar.ts'
 
 const zone = 'Asia/Tokyo'
 const base = 'https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/'
@@ -41,11 +42,16 @@ function parseJgb(month: string, url: string, csv: string, capturedAt: string): 
     const period = match[1] + '-' + match[2].padStart(2, '0') + '-' + match[3].padStart(2, '0')
     if (url === history && period.slice(0, 7) !== month) continue
     checkTradingDate(period, month, today)
-    // A quotation is released at 09:30 JST on the next business day, never the same day.
-    const earliest = new Date(period + 'T09:30:00+09:00')
-    do earliest.setUTCDate(earliest.getUTCDate() + 1)
-    while ([0, 6].includes(earliest.getUTCDay()))
-    if (capturedAt < earliest.toISOString() || seen.has(period)) throw new Error('check_manually')
+    if (calendarDay('JP-JGB',period) === 'closed' || seen.has(period)) throw new Error('check_manually')
+    let earliest = jgbEarliest(period)
+    if (!earliest) {
+      // Beyond the reviewed years, retain the older weekday lower bound.
+      const next = new Date(period + 'T09:30:00+09:00')
+      do next.setUTCDate(next.getUTCDate() + 1)
+      while ([0, 6].includes(next.getUTCDay()))
+      earliest = next.toISOString()
+    }
+    if (capturedAt < earliest) throw new Error('check_manually')
     seen.add(period)
     const observations: Observation[] = []
     for (const [tenor, indicatorId] of Object.entries(tenors)) {

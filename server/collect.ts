@@ -9,6 +9,8 @@ import { collectCommercial, validRequest } from './collection/commercial/run.ts'
 import { channelStatus, marketChecks, marketDay, newsLeads, pmiChecks } from './collection/commercial/review.ts'
 import { parseCpi } from './collection/cpi.ts'
 import { coverage, matrix, summarize } from './collection/coverage.ts'
+import { historyAudit, historySeries } from './collection/history.ts'
+import { fillHistory, historyPlan } from './collection/historyFill.ts'
 import { calculate } from './collection/derived.ts'
 import { collectBatch, recentQuality } from './collection/pipeline.ts'
 import { backfill, dailyPlan, missedBls, runTasks, schedule, runSlot, blockedProviders, overnightCheck } from './collection/schedule.ts'
@@ -39,6 +41,8 @@ export async function demo(db: DatabaseSync) {
 }
 
 const usage = 'npm run collect -- demo [DB] | coverage | quality DB | derive DB METRIC PERIOD [AS_OF] [WINDOW] | '
+  + 'history DB FROM_MONTH TO_MONTH [AS_OF] | history-series DB ID FROM_MONTH TO_MONTH [AS_OF] | '
+  + 'history-plan|history-fill DB FEED FROM TO [--refresh] | '
   + 'backfill DB FEED FROM [TO] | cpi[-file] DB DATE PERIOD | nfp[-file] DB DATE PERIOD | once DB | watch DB | '
   + 'calendar | bls-pending DB | window DB FAMILY PERIOD | notices DB | today DB overnight | jec-file DB PERIOD | jec-pdf DB cpi|nfp PERIOD | '
   + 'snapshot DB FILE | survey DB FILE | commercial DB PROVIDER ACTION... | '
@@ -53,6 +57,36 @@ async function main() {
     try { return print(await demo(db)) } finally { db.close() }
   }
   if (!file || !action) throw new Error(usage)
+  if (action === 'history-plan' || action === 'history-fill') {
+    const [feed,from,to,option] = args
+    if (args.length !== 3 && !(args.length === 4 && option==='--refresh')) throw Error(usage)
+    const refresh = option === '--refresh'
+    if (action === 'history-plan') {
+      const db = openReader(file)
+      try { return print(historyPlan(db,feed,from,to,refresh)) } finally { db.close() }
+    }
+    const db = openWriter(file)
+    try {
+      initializeCatalog(db)
+      const result = await fillHistory(db,feed,from,to,refresh)
+      print(result)
+      if (result.runs.some(r=>r.issues.length || r.status!=='ok')) process.exitCode = 1
+      return
+    } finally { db.close() }
+  }
+  if (action === 'history' || action === 'history-series') {
+    const id = action === 'history-series' ? args.shift() : undefined
+    if (args.length < 2 || args.length > 3) throw Error(usage)
+    const [from,to,asOf = new Date().toISOString()] = args
+    const db = openReader(file)
+    try {
+      db.exec('BEGIN')
+      if (id === undefined) return print(historyAudit(db,from,to,asOf))
+      const result = historySeries(db,id,from,to,asOf,true)
+      if (!result) throw Error('unknown_indicator')
+      return print(result)
+    } finally { db.close() }
+  }
   if (action === 'commercial') {
     const [provider, ...params] = args
     if (!validRequest(provider, params)) throw new Error('invalid_commercial_request')

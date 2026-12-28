@@ -7,6 +7,20 @@ import { localDate, validateMonth } from './csv.ts'
 
 const directory = 'https://www.stats.gov.cn/sj/zxfb/'
 const original = directory + '202612/t20261215_1966077.html'
+// Verified dated articles. The June and July releases use NBS's companion
+// publication directory. Do not infer article IDs from scheduled dates.
+const archives = new Map([
+  ['2026-01', directory + '202602/t20260213_1962617.html'],
+  ['2026-02', directory + '202603/t20260316_1962774.html'],
+  ['2026-03', directory + '202604/t20260416_1963320.html'],
+  ['2026-04', directory + '202605/t20260518_1963715.html'],
+  ['2026-05', directory + '202606/t20260616_1963946.html'],
+  ['2026-06', 'https://www.stats.gov.cn/sj/zxfbhjd/202607/t20260715_1964115.html'],
+  ['2026-07', 'https://www.stats.gov.cn/sj/zxfbhjd/202608/t20260817_1965050.html'],
+  ['2026-08', directory + '202609/t20260915_1965304.html'],
+  ['2026-09', directory + '202610/t20261019_1965609.html'],
+  ['2026-10', directory + '202611/t20261116_1965836.html'],
+])
 const zone = 'Asia/Shanghai'
 const family = 'CN-HOUSING'
 const compact = (text: string) => text.replace(/\s+/g, '')
@@ -71,14 +85,18 @@ function target(period: string) {
 }
 
 function cityRows(rows: string[][], month: number) {
-  const header = ['城市', '环比', '同比', '1-' + month + '月平均']
-  const units = ['上月=100', '上年同月=100', '上年同期=100']
+  const header = ['城市', '环比', '同比']
+  const units = ['上月=100', '上年同月=100']
+  if (month !== 1) {
+    header.push('1-' + month + '月平均')
+    units.push('上年同期=100')
+  }
   check(rows.length === 37 && isDeepStrictEqual(rows[0], [...header, ...header])
     && isDeepStrictEqual(rows[1], [...units, ...units]))
   const data = new Map<string, number>()
   for (const row of rows.slice(2)) {
-    check(row.length === 8)
-    for (const offset of [0, 4]) {
+    check(row.length === header.length * 2)
+    for (const offset of [0, header.length]) {
       const city = row[offset].replace(/市$/, '')
       const cell = row[offset + 1]
       check(cities.includes(city) && !data.has(city) && /^\d{1,3}\.\d$/.test(cell) && Number(cell) > 0)
@@ -130,9 +148,12 @@ export async function fetchHousing(period: string, request: typeof fetch = fetch
   const { next, title } = target(period)
   const today = localDate(zone, new Date().toISOString())
   if (next > today.slice(0, 7)) throw new Error('not_due')
-  const html = await downloadNbs(directory, request)
-  if (html === null) return []
-  const url = discoverNbs(html, name => compact(name) === title) ?? (period === '2026-11' ? original : undefined)
+  let url = archives.get(period)
+  if (!url) {
+    const html = await downloadNbs(directory, request)
+    if (html === null) return []
+    url = discoverNbs(html, name => compact(name) === title) ?? (period === '2026-11' ? original : undefined)
+  }
   if (!url) return []
   const day = articleDay(url)
   check(day.startsWith(next))

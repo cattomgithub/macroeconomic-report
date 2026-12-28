@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { and, desc, eq, lt, lte, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, lt, lte, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { dataset, transaction } from '../db.ts'
 import * as t from './tables.ts'
@@ -160,6 +160,16 @@ export function missingSince(db: DatabaseSync, id: string, period: string, known
 
 const r = t.releases
 const newest = [
+  // An archive summary fills holes. A documented revision outranks the
+  // original even if the latter was retrieved later. Flash, first final
+  // and current HICP are separate products with independent receipt times.
+  desc(sql`CASE WHEN ${r.family} IN ('CN-PMI','CN-GDP') THEN
+    CASE WHEN ${r.vintage} LIKE 'historical.%' THEN 0 WHEN ${r.vintage} LIKE 'revised.%' THEN 2 ELSE 1 END
+    WHEN ${r.family} IN ('CN-MONEY','CN-LOANS') AND ${r.vintage}='reprint' THEN -1
+    WHEN ${r.family}='CN-AFRE' AND ${r.vintage} LIKE 'current%' THEN 2
+    WHEN ${r.family} IN ('EA-HICP','EA-PRICES') THEN
+    CASE WHEN ${r.vintage} LIKE 'current%' THEN 3 WHEN ${r.vintage} LIKE 'flash%' THEN 1 ELSE 2 END
+    ELSE 0 END`),
   desc(sql`CASE WHEN ${r.family}='US-GDPNOW' THEN substr(${r.vintage}, 7, 10) END`),
   // Japan publishes monthly and quarterly bulletins in stages. A later download of the
   // provisional file cannot supersede a detailed version already on hand.
@@ -178,20 +188,68 @@ export function isOriginal(vintage: string) {
   return /^(initial|release|first|flash)(\.add\d+)?$/.test(vintage)
 }
 
-// A late backfill of an older bulletin must not displace a newer official vintage.
-export function observationAt(db: DatabaseSync, indicatorId: string, period: string, asOf: string, scope = '') {
+function facts(db: DatabaseSync) {
   const o = t.observations, i = t.indicators
-  const fact = drizzle({ client: db }).select({ observation: o, release: r, indicator: i, source: t.sources })
+  return drizzle({ client: db }).select({ observation: o, release: r, indicator: i, source: t.sources })
     .from(o).innerJoin(r, eq(r.id, o.releaseId))
     .innerJoin(i, and(eq(i.id, o.indicatorId), eq(i.validFrom, o.validFrom)))
     .innerJoin(t.sources, eq(t.sources.id, r.sourceId))
-    .where(and(eq(o.indicatorId, indicatorId), eq(o.period, period), eq(o.scope, scope), lte(r.knownAt, instant(asOf))))
-    .orderBy(...newest)
-    .get()
-  if (!fact || missingSince(db, indicatorId, period, fact.release.knownAt, asOf)) return
-  if ((scope || ['US-GDP', 'JP-WAGES', 'JP-TOKYO', 'JP-TRADE', 'JP-GDP', 'EA-RATES', 'EU-BONDS'].includes(fact.release.family))
-    && latestEdition(db, fact.release.family, period, asOf)?.id !== fact.release.id) return
+}
+
+type Fact = NonNullable<ReturnType<ReturnType<typeof facts>['get']>>
+
+// A late backfill of an older bulletin must not displace a newer official vintage.
+function visible(db: DatabaseSync, fact: Fact | undefined, asOf: string, editions?: Map<string,number>) {
+  if (!fact) return
+  const { indicatorId, period, scope } = fact.observation
+  if (missingSince(db, indicatorId, period, fact.release.knownAt, asOf)) return
+  if ((scope || ['US-GDP', 'JP-WAGES', 'JP-TOKYO', 'JP-TRADE', 'JP-GDP', 'EA-RATES', 'EU-BONDS',
+    'EA-HICP', 'EA-PRICES', 'CN-AFRE'].includes(fact.release.family))
+    && (editions ? editions.get(period) : latestEdition(db, fact.release.family, period, asOf)?.id) !== fact.release.id) return
   return fact
+}
+
+// Ordered by the same release priority as observationAt. The report needs
+// every edition for provenance, including a withdrawal with no current value.
+export function observationHistory(db: DatabaseSync, indicatorId: string, from: string, to: string, asOf: string) {
+  const o = t.observations
+  const rows = facts(db).where(and(eq(o.indicatorId,indicatorId),gte(o.period,from),lte(o.period,to),
+    lte(r.knownAt,instant(asOf)))).orderBy(o.period,o.scope,...newest).all()
+  const editions = new Map<string,number>()
+  const family = rows[0]?.release.family
+  if (family) {
+    const releases = drizzle({client:db}).select({period:r.period,id:r.id}).from(r)
+      .where(and(eq(r.family,family),gte(r.period,from),lte(r.period,to),lte(r.knownAt,asOf)))
+      .orderBy(r.period,...newest).all()
+    for (const row of releases) if (!editions.has(row.period)) editions.set(row.period,row.id)
+  }
+  return rows.map((fact,i) => {
+    const prior = rows[i-1]?.observation
+    const first = prior?.period !== fact.observation.period || prior.scope !== fact.observation.scope
+    return { ...fact, selected: first && !!visible(db,fact,asOf,editions) }
+  })
+}
+
+export function observationAt(db: DatabaseSync, indicatorId: string, period: string, asOf: string, scope = '') {
+  const o = t.observations
+  return visible(db, facts(db)
+    .where(and(eq(o.indicatorId, indicatorId), eq(o.period, period), eq(o.scope, scope), lte(r.knownAt, instant(asOf))))
+    .orderBy(...newest).get(), asOf)
+}
+
+// Limit distinct periods before expanding revisions. Keep an explicitly
+// withdrawn period in the window as a hole instead of sliding past it.
+export function observationWindow(db: DatabaseSync, indicatorId: string, end: string, asOf: string,
+  limit: number, scope = '') {
+  if (!validPeriod(end) || !Number.isInteger(limit) || limit < 1 || limit > 252) throw Error('invalid_window')
+  const o = t.observations
+  const rows = facts(db).where(and(eq(o.indicatorId, indicatorId), eq(o.scope, scope), lte(r.knownAt, instant(asOf)),
+    sql`${o.period} IN (SELECT DISTINCT h.period FROM observations h JOIN releases e ON e.id=h.release_id
+      WHERE h.indicator_id=${indicatorId} AND h.scope=${scope} AND h.period<=${end} AND e.known_at<=${asOf}
+      ORDER BY h.period DESC LIMIT ${limit})`))
+    .orderBy(o.period, ...newest).all()
+  return rows.filter((row, i) => !i || rows[i-1].observation.period !== row.observation.period)
+    .map(row => visible(db,row,asOf))
 }
 
 export function observationsByScope(db: DatabaseSync, indicatorId: string, period: string, asOf: string) {

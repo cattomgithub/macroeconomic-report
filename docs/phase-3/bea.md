@@ -19,7 +19,22 @@
 - [2026 年 3 月个人收入与支出](https://www.bea.gov/news/2026/personal-income-and-outlays-march-2026)于 4 月 30 日 08:30 EDT 解禁。PCE 物价指数环比 0.7%、同比 3.5%，剔除食品能源后分别为 0.3%、3.2%。环比按月变化，正文和表格须一致。上月环比均为 0.4%，稿内未列同比前值，留空。[BEA 口径说明](https://www.bea.gov/news/pio-release-additional-information)区分月度变化与金额的季调折年水平。
 - [3 月货物和服务贸易](https://www.bea.gov/news/2026/us-international-trade-goods-and-services-march-2026)于 5 月 5 日 08:30 EDT 解禁。[当次工作簿](https://www.bea.gov/sites/default/files/2026-05/trad0326.xlsx) Exhibit 1 中当月季调出口、进口和差额为 320,859、381,165、−60,307 百万美元。分别与原稿十亿美元摘要核对，金额按国际收支口径，未经价格调整。出口减进口与公布差额相差 1 百万美元，符合表内取整说明，保留原差额。跳过累计行，前值取同表明确标为修订的相邻月。
 
-## 验证与限制
+### P3 历史 PCE
+
+历史补采按 BEA 定日原稿的报告月、网页标题、解禁文本及价格段落分别核对总体与核心 PCE 价格指数环比、同比。2024 年 1 月至 2025 年 11 月共 23 个统计月、22 份原稿、92 条观测。2026 年 12 月 28 日取得其中 19 份网页，另复用同一天已读取的 2025 年 7、8、9 月稿。额外查阅 2 份同日链接的工作簿用于核验。原稿当时的公布时间、网页读取时间与本机完成解析的时间分开保留。后续版本可能修订，不能把上一期第一次公布的值填成这一版的前值。
+
+| 时段 | 核验依据和处理 |
+| --- | --- |
+| 2024 年 1–11 月 | [1 月原稿](https://www.bea.gov/news/2024/personal-income-and-outlays-january-2024)等按五个月列、价格区块及环比和同比小标题取值，双方各自的同版前月列作前值。先定位总体与核心句首，再排除正文中的商品和服务分项 |
+| 2024 年 12 月、2025 年 1 月 | [12 月](https://www.bea.gov/news/2025/personal-income-and-outlays-december-2024)和[1 月](https://www.bea.gov/news/2025/personal-income-and-outlays-january-2025)的 HTML 稿没有摘要表。仅在这两个明确日期的原稿使用四项完整正文数字，前值为空。[12 月联表](https://www.bea.gov/sites/default/files/2025-01/pi1224.xlsx)、[1 月联表](https://www.bea.gov/sites/default/files/2025-02/pi0125_0.xlsx)的表 5、7 对应数据与正文一致，但后者 Contents 页的年份写作 2024，未用作发布日依据 |
+| 2025 年 2–9 月 | [9 月原稿](https://www.bea.gov/news/2025/personal-income-and-outlays-september-2025)等只有前月至本月的单列摘要，按表头核对起止月名及两项环比，前值为空 |
+| 2025 年 10、11 月 | [BEA 合并公告](https://www.bea.gov/news/2026/personal-income-and-outlays-october-and-november-2025)于 2026 年 1 月 22 日 10:00 EST 解禁。表格按 October、November 分列并与两段正文核对。10 月没有同版前值，11 月用合并稿的 10 月列与同比段落作前值。两期均标注 BEA 对 10 月缺失的 BLS 价格采用估算，不补写 BLS CPI |
+
+[2024 年 5 月](https://www.bea.gov/news/2024/personal-income-and-outlays-may-2024)总体与 [2025 年 3 月](https://www.bea.gov/news/2025/personal-income-and-outlays-march-2025)总体、核心的月环比共三项在原表按一位小数列为 0.0%。正文描述实际变化幅度低于 0.1%，只采用表中明确的舍入值，不能据此断言未舍入价格完全不变。
+
+通常解禁时刻为纽约 08:30。仅对[2024 年 10 月](https://www.bea.gov/news/2024/personal-income-and-outlays-october-2024)、2025 年 3 月、2025 年 9 月及 10、11 月合并稿匹配已核实的四个 10:00 解禁日期。按美国东部时区校验星期、夏令时和解禁截点。离线复查使用 `node_modules/.bin/vitest run tests/phase-3/pceHistory.test.ts tests/phase-3/bea.test.ts`。
+
+## 初次验证与限制
 
 2026 年 12 月 28 日北京时间完成真实回放，样本仅保留 5 份发布的 19 条观测。原稿解禁时刻按美东时区核对，另记实际读取和完成核验时间。历史回填不能证明系统当时已看到发布。另以真实原稿验证了 2025 年四季度初值及 12 月跨年贸易和 PCE、2026 年三季度全部三版及 11 月 PCE、10 月贸易。未确认其他年份及版式。网址变更、合并期、缺少可核对的精确变化值或表头不匹配时不推测数据，403、429 立即停止，不用 FRED 补齐。
 

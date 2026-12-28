@@ -141,7 +141,9 @@ export async function fetchWages(period: string, request: typeof fetch = fetch):
     const initial = stage === 'p'
     const label = monthLabel(period).replace('年', '(令和' + era + ')年')
     const titles = doc.querySelectorAll('h1')
-    check(titles.length === 1 && clean(titles[0].textContent) === '毎月勤労統計調査' + label + '分結果' + (initial ? '速報' : '確報'))
+    const title = '毎月勤労統計調査' + label + '分結果' + (initial ? '速報' : '確報')
+    // Some preliminary issues include a separate seasonal bonus appendix.
+    check(titles.length === 1 && [title, ...(initial ? [title + '等'] : [])].includes(clean(titles[0].textContent)))
     const match = /^(\d{4})\(令和(\d+)\)年(\d{1,2})月(\d{1,2})日/.exec(clean(titles[0].nextElementSibling?.textContent))
     check(match && +match[1] === 2018 + +match[2])
     const date = issueDate(match[1], match[3], match[4])

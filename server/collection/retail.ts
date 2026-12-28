@@ -62,7 +62,12 @@ function release(period: string, url: string, id: string, releasedAt: string, se
 }
 
 function bulletin(period: string, text: string) {
-  const raw = text.replace(/\s+/g, ' ').trim()
+  // The March 2024 release number uses a Unicode hyphen. In CB25-54
+  // PDFKit interleaves "February 2025" and "(revised)" in the chart.
+  let raw = text.replace(/\s+/g, ' ').trim().replace(/(Release Number: CB\d\d)‐/, '$1-')
+  if (period === '2025-03' && raw.includes('Release Number: CB25-54 ')) {
+    raw = raw.replace('Febru ( a r r e y v i 2 s 0 e 2 d 5 ) $', 'February 2025 $')
+  }
   const header = /^FOR RELEASE AT 8:30 AM (EDT|EST), (\w+), (\w+) (\d{1,2}), (\d{4}) ADVANCE MONTHLY SALES FOR RETAIL AND FOOD SERVICES, (\w+) (\d{4}) Release Number: (CB\d\d-\d+)/.exec(raw)
   check(header)
   const [, tz, weekday, releaseMonth, day, year, reportMonth, reportYear, id] = header
@@ -94,7 +99,7 @@ export function retailValues(period: string, rows: SheetData, published: string)
     && rows[8]?.[9] === '(a)' && rows[8][10] === '(p)'
     && String(rows[10]?.[1]).startsWith('Retail & food services') && String(rows[11]?.[1]).startsWith('total')
     && String(rows[16]?.[1]).startsWith('Retail')
-    && rows.some(row => String(row[0]).includes('U.S. Census Bureau, Advance Monthly Retail Trade Survey, ' + published + '.')))
+    && rows.some(row => String(row[0]).replace(/\s+/g,' ').includes('U.S. Census Bureau, Advance Monthly Retail Trade Survey, ' + published + '.')))
   return [control(rows, 9), control(rows, 10)]
 }
 

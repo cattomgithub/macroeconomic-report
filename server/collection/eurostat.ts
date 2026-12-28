@@ -9,8 +9,8 @@ type Series = {
   axis: string, ids: Record<string, string>, quarterly?: boolean
 }
 
-// Exactly one axis can have multiple members. The other dimensions must
-// match the requested codes, including area, frequency and adjustment.
+// Only time and the designated series axis may have multiple members.
+// Other dimensions must match the requested codes exactly.
 const series = {
   gdp: { family: 'EU-GDP', dataset: 'namq_10_gdp', quarterly: true, axis: 'geo',
     ids: { EA21: 'ea.gdp.qoq', DE: 'de.gdp.qoq', FR: 'fr.gdp.qoq' },
@@ -34,17 +34,39 @@ const series = {
 } satisfies Record<string, Series>
 export type EuroFeed = keyof typeof series
 
-function query(period: string, feed: EuroFeed = period.includes('Q') ? 'gdp' : 'hicp') {
-  if (!/^\d{4}-(0[1-9]|1[012]|Q[1-4])$/.test(period) || period < '2026' || !Object.hasOwn(series, feed)) {
-    throw new Error('check_manually')
-  }
+const byIndicator = new Map(Object.values(series).flatMap(s =>
+  Object.entries(s.ids).map(([category, id]) => [id as string, { dataset:s.dataset, category }] as const)))
+
+// A break in one country's data must not invalidate other countries in
+// the same release. The locator retains Eurostat's per-cell status codes.
+export function eurostatBreak(indicatorId: string, locator: string): 'break' | 'definition' | null {
+  const spec = byIndicator.get(indicatorId)
+  if (!spec) return null
+  const [dataset,,cells] = locator.split('，')
+  if (dataset !== spec.dataset || !cells) return null
+  const flags = cells.split('、').find(item => item.startsWith(spec.category + '='))?.split('=')[1]
+  return flags?.includes('d') ? 'definition' : flags?.includes('b') ? 'break' : null
+}
+
+const validPeriod = (period: string) => typeof period === 'string' &&
+  /^\d{4}-(0[1-9]|1[012]|Q[1-4])$/.test(period) && period >= '2026'
+
+function query(period: string, feed: EuroFeed = period.includes('Q') ? 'gdp' : 'hicp', until = period) {
+  check(Object.hasOwn(series, feed))
   const spec: Series = series[feed]
-  if (!!spec.quarterly !== period.includes('Q')) throw new Error('check_manually')
-  const params = new URLSearchParams({ lang: 'en', time: period })
+  check([period,until].every(p => validPeriod(p) && !!spec.quarterly === p.includes('Q')) && period <= until)
+  const serial = (p: string) => +p.slice(0,4) * (spec.quarterly ? 4 : 12) + +p.slice(spec.quarterly ? 6 : 5)
+  check(serial(until) - serial(period) < 12)
+  const params = new URLSearchParams({ lang: 'en' })
+  if (period === until) params.set('time', period)
+  else {
+    params.set('sinceTimePeriod', period)
+    params.set('untilTimePeriod', until)
+  }
   for (const code of Object.keys(spec.ids)) params.append(spec.axis, code)
   for (const [key, value] of Object.entries(spec.filters)) params.set(key, value)
-  return { ...spec, period, url: base + spec.dataset + '?' + params,
-    dimensions: { freq: spec.quarterly ? 'Q' : 'M', time: period, ...spec.filters } }
+  return { ...spec, period, until, url: base + spec.dataset + '?' + params,
+    dimensions: { freq: spec.quarterly ? 'Q' : 'M', ...spec.filters } }
 }
 
 type Query = ReturnType<typeof query>
@@ -79,7 +101,7 @@ function decode(q: Query, data: Cube, seen: string): Release[] {
   check(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:?\d\d)$/.test(updated)
     && new Date(updated.slice(0, 19) + 'Z').toISOString() === updated.slice(0, 19) + '.000Z'
     && Date.parse(updated) <= Date.parse(seen))
-  const names = [...Object.keys(q.dimensions), q.axis]
+  const names = [...Object.keys(q.dimensions), q.axis, 'time']
   check(Array.isArray(id) && Array.isArray(size) && id.length === names.length && size.length === id.length
     && names.every(name => id.includes(name)) && Object.keys(dimension).length === id.length)
   for (const [name, code] of Object.entries(q.dimensions)) {
@@ -87,36 +109,50 @@ function decode(q: Query, data: Cube, seen: string): Release[] {
     check(size[id.indexOf(name)] === 1 && Object.keys(index).length === 1 && index[code] === 0)
   }
 
-  // Only this axis varies, so its index is the flat JSON-stat offset.
-  const axis = dimension[q.axis].category.index
-  const count = Object.keys(axis).length
-  check(count === size[id.indexOf(q.axis)] && count > 0 && new Set(Object.values(axis)).size === count)
-  for (const [code, i] of Object.entries(axis)) {
-    check(Object.hasOwn(q.ids, code) && Number.isInteger(i) && i >= 0 && i < count)
+  function varying(name: string, accept: (code: string) => boolean) {
+    const index = dimension[name].category.index
+    const count = Object.keys(index).length
+    check(count === size[id.indexOf(name)] && new Set(Object.values(index)).size === count)
+    for (const [code, i] of Object.entries(index)) {
+      check(accept(code) && Number.isInteger(i) && i >= 0 && i < count)
+    }
+    return index
   }
+  const axis = varying(q.axis, code => Object.hasOwn(q.ids, code))
+  check(Object.keys(axis).length > 0)
+  const times = varying('time', p => validPeriod(p) && p.includes('Q') === !!q.quarterly &&
+    p >= q.period && p <= q.until)
+  // JSON-stat flattens dimensions in id order with the last varying fastest.
+  const product = (a: number, b: number) => a * b
+  const stride = (name: string) => size.slice(id.indexOf(name) + 1).reduce(product, 1)
+  const count = size.reduce(product, 1)
   for (const entries of [value, typeof status === 'string' ? {} : status ?? {}]) {
-    check(typeof entries === 'object' && Object.keys(entries).every(key => /^\d$/.test(key) && +key < count))
+    check(typeof entries === 'object' && Object.keys(entries).every(key => /^(0|[1-9]\d*)$/.test(key) && +key < count))
   }
-  const cells: Cell[] = []
-  for (const code of Object.keys(q.ids)) {
-    const i = axis[code]
-    if (i === undefined || value[i] == null) continue
-    const flag = typeof status === 'string' ? status : status?.[i]
-    check(Number.isFinite(value[i]) && (flag == null || (typeof flag === 'string' && /^[a-z ]{1,12}$/.test(flag))))
-    cells.push([code, value[i], flag ?? undefined])
-  }
-  if (q.family === 'EA-TRADE' && cells.length === 3) {
-    const byCode = Object.fromEntries(cells.map(([code, number]) => [code, number]))
-    check(Math.abs(byCode.EXP - byCode.IMP - byCode.BAL_RT) <= 0.201)
-  }
-  return cells.length ? [release(q, seen, updated, cells)] : []
+  return Object.keys(times).sort().flatMap(period => {
+    const cells: Cell[] = []
+    for (const code of Object.keys(q.ids)) {
+      if (!Object.hasOwn(axis, code)) continue
+      const i = axis[code] * stride(q.axis) + times[period] * stride('time')
+      const n = value[i]
+      if (n == null) continue
+      const flag = typeof status === 'string' ? status : status?.[i]
+      // A forecast, unavailable cell or confidential observation is not an actual.
+      check(Number.isFinite(n) && (flag == null || (typeof flag === 'string' && /^[bdeinpu ]{1,12}$/.test(flag))))
+      cells.push([code, n, flag ?? undefined])
+    }
+    if (q.family === 'EA-TRADE' && cells.length === 3) {
+      const values = Object.fromEntries(cells.map(([code, n]) => [code, n]))
+      check(Math.abs(values.EXP - values.IMP - values.BAL_RT) <= 0.201)
+    }
+    return cells.length ? [release({ ...q, period }, seen, updated, cells)] : []
+  })
 }
 
-export async function fetchEurostat(period: string, request: typeof fetch = fetch, feed?: EuroFeed): Promise<Release[]> {
-  const q = query(period, feed)
+async function read(q: Query, request: typeof fetch): Promise<Release[]> {
   const today = localDate(zone, new Date().toISOString())
-  const current = period.includes('Q') ? today.slice(0, 4) + '-Q' + Math.ceil(+today.slice(5, 7) / 3) : today.slice(0, 7)
-  if (period > current) throw new Error('not_due')
+  const current = q.quarterly ? today.slice(0, 4) + '-Q' + Math.ceil(+today.slice(5, 7) / 3) : today.slice(0, 7)
+  if (q.until > current) throw new Error('not_due')
   const response = await request(q.url, { redirect: 'error', signal: AbortSignal.timeout(20_000) })
     .catch(() => { throw new Error('read_failed') })
   if (!response.ok) throw new Error('http_' + response.status)
@@ -128,6 +164,14 @@ export async function fetchEurostat(period: string, request: typeof fetch = fetc
   } catch {
     throw new Error('check_manually')
   }
+}
+
+export async function fetchEurostat(period: string, request: typeof fetch = fetch, feed?: EuroFeed): Promise<Release[]> {
+  return read(query(period, feed), request)
+}
+
+export async function fetchEurostatRange(feed: EuroFeed, from: string, to: string, request: typeof fetch = fetch): Promise<Release[]> {
+  return read(query(from, feed, to), request)
 }
 
 // Selected fields from two actual responses. Dataset metadata timestamps are distinct from local reads.

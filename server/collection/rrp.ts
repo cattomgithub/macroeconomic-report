@@ -8,10 +8,22 @@ function url(month: string) {
   return 'https://markets.newyorkfed.org/api/rp/results/search.json?startDate=' + month + '-01&endDate=' + end
 }
 
-function release(period: string, operationId: string, dollars: number, at: string): Release {
+// The indicator is total accepted, not cash settled. Only the specific
+// settlement qualification is understood; other notes still need review.
+function settlementNote(note: unknown, accepted: number) {
+  if (note === '') return ''
+  if (typeof note !== 'string') throw Error()
+  const match = /^The settled amount is \$(0|[1-9]\d{0,5})(?:\.(\d{1,9}))? billion less than the trade amount due to unsettled trades\.?$/.exec(note)
+  if (!match) throw Error()
+  const shortfall = Number(match[1] + (match[2] ?? '').padEnd(9,'0'))
+  if (shortfall <= 0 || shortfall > accepted) throw Error()
+  return '，未结算交易导致结算额比成交额少 ' + shortfall + ' 美元，本项仍取中标额'
+}
+
+function release(period: string, operationId: string, dollars: number, at: string, note: unknown = ''): Release {
   return {
     family: 'US-RRP', period, sourceId: 'nyfed', vintage: 'daily', url: url(period.slice(0, 7)),
-    locator: operationId + '，Reverse Repo / Overnight，totalAmtAccepted，项目换算为亿美元',
+    locator: operationId + '，Reverse Repo / Overnight，totalAmtAccepted，项目换算为亿美元' + settlementNote(note, dollars),
     timeBasis: 'retrieval', firstSeenAt: at, knownAt: at, plannedAt: null, releasedAt: null, zone,
     observations: [{ indicatorId: 'us.onrrp', period, value: dollars / 1e8, previous: null, before: null }],
   }
@@ -39,14 +51,15 @@ export async function fetchRrp(month: string, request: typeof fetch = fetch): Pr
     for (const row of rows) {
       if (row.operationType === 'Repo' || row.term === 'Term') continue
       if (row.operationType !== 'Reverse Repo' || row.term !== 'Overnight') throw Error()
-      if (/small value/i.test(row.note)) continue
+      if (typeof row.note !== 'string') throw Error()
+      if (/small value exercise/i.test(row.note)) continue
       const { operationDate: day, totalAmtAccepted: dollars, operationId } = row
       checkTradingDate(day, month, today)
       if (row.auctionStatus !== 'Results' || row.operationMethod !== 'Fixed Rate' || row.settlementDate !== day
-        || row.note !== '' || !/^RP [0-9 ]+$/.test(operationId) || days.has(day)
+        || !/^RP [0-9 ]+$/.test(operationId) || days.has(day)
         || !Number.isSafeInteger(dollars) || dollars < 0 || row.details.length !== 1
         || row.details[0].securityType !== 'Treasury' || row.details[0].amtAccepted !== dollars) throw Error()
-      days.set(day, release(day, operationId, dollars, at))
+      days.set(day, release(day, operationId, dollars, at, row.note))
     }
     return [...days.values()].sort((a, b) => a.period.localeCompare(b.period))
   } catch { throw new Error('check_manually') }

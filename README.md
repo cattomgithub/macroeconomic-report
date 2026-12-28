@@ -3,6 +3,14 @@ Macroeconomic Report
 
 ## 第三阶段
 
+[P3 历史完整性与质量](docs/phase-3/p3.md)提供按月核查、历史版本和可断点续采的公开源回填。2024 年 1 月至 2026 年 12 月的[历史明细](docs/phase-3/history-coverage.md)按每个指标的不同统计期计数，同期多版与多个城市均不重复计期。下列命令只读已有数据，不发起采集。
+
+```sh
+npm run collect -- history .local/observed.sqlite 2024-01 2026-12
+npm run collect -- history-series .local/observed.sqlite ea.hicp.yoy 2026-01 2026-11
+npm run collect -- history-plan .local/observed.sqlite treasury 2024-01 2026-12
+```
+
 [P2 后续核验](docs/phase-3/p2-verification.md)支持按月查 [20 项商业 PMI 原稿](docs/phase-3/commercial-pmi.md)，按日核对黄金下午场、四种期货近月、航运排期和富途日线。[P2 补充核验](docs/phase-3/p2-supplement.md)记录两条境内指数逐日对照。[P2 首轮](docs/phase-3/p2.md)接入 Wind、富途、南方基金 ETFirst 和同花顺。四个渠道只按需读取。同花顺的上证综指、沪深 300 收盘序列仅供本人在本机查看。以下命令只读已有记录，不使用账号额度。
 
 ```sh

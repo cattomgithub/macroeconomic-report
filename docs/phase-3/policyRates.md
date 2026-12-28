@@ -32,3 +32,9 @@ npm run collect -- backfill .local/observed.sqlite ecb-rates 2026-12
 npm run collect -- backfill .local/observed.sqlite boj-rates 2026-12
 npm run collect -- derive .local/observed.sqlite ea.mro_dfr 2026-12-17
 ```
+
+## P3 的历史决议
+
+2024–2026 年[美联储](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm)和欧洲央行各核到 24 次决议。欧洲央行[2024 年 6 月原稿](https://www.ecb.europa.eu/press/pr/date/2024/html/ecb.mp240606~2148ecdb3c.en.html)先列主要再融资利率，存款便利利率排第三。[9 月决定](https://www.ecb.europa.eu/press/pr/date/2024/html/ecb.mp240912~67cb23badb.en.html)分别说明三项利率及两段利差，历史表日期还带脚注。按当期字段名和生效日核实，不能沿用现今排列顺序。
+
+日本银行[2024 年 7 月 31 日原稿](https://www.boj.or.jp/en/mopo/mpmdeci/mpr_2024/k240731a.pdf)把货币市场操作方针和国债购买计划合并发布。核对无担保隔夜利率段落及 8 月 1 日生效说明，至 2026 年 12 月共 20 份单点决议。此前的区间目标不取中点或端点补单值。

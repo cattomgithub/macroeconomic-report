@@ -6,8 +6,10 @@ import type { Release } from '../data/types.ts'
 import { catalog } from './catalog.ts'
 import { fedDates } from './fed.ts'
 import { claimsDates } from './claims.ts'
+import { gdpNowArchiveUrl, gdpNowCommentaryUrl } from './gdpNow.ts'
 import { archiveCalculation, calculate, definitions } from './derived.ts'
 import { feedFamilies, quarterly, type Feed } from './feeds.ts'
+import { sessions } from './historySessions.ts'
 export type { Feed } from './feeds.ts'
 
 type Issue = { period: string, indicatorId?: string, code: string, detectedAt?: string }
@@ -26,6 +28,19 @@ export function appendEdition(db: DatabaseSync, row: Release) {
   const old = db.prepare('SELECT indicator_id, period, scope, value, previous, before FROM observations WHERE release_id = ?').all(last.id)
   const prior = new Map(old.map(o => [o.indicator_id + '/' + o.period + '/' + o.scope, o]))
   const lookup = (o: Release['observations'][number]) => prior.get(o.indicatorId + '/' + o.period + '/' + (o.scope ?? ''))
+  // The Atlanta Fed prints one decimal in commentary. A workbook for the
+  // same model date retains more digits. Never round two workbook updates.
+  if (row.family === 'US-GDPNOW' && row.sourceId === 'atlanta-fed' && last.source_id === row.sourceId &&
+      /^model\.\d{4}-\d\d-\d\d$/.test(row.vintage) && row.url !== last.url &&
+      [row.url,last.url].every(url=>url===gdpNowArchiveUrl || url===gdpNowCommentaryUrl) &&
+      old.length === 1 && row.observations.length === 1) {
+    const point = row.observations[0], previous = lookup(point)
+    if (point.indicatorId === 'us.gdpnow' && point.period === row.period && typeof previous?.value === 'number') {
+      const [exact, printed] = row.url === gdpNowArchiveUrl ? [point.value,previous.value] : [previous.value,point.value]
+      if (Number(exact.toFixed(1)) === printed &&
+          !missingSince(db, point.indicatorId, row.period, String(last.known_at), row.knownAt)) return null
+    }
+  }
   const same = old.length === row.observations.length && row.observations.every(o => {
     const stored = lookup(o)
     return stored?.value === o.value && stored.previous === o.previous &&
@@ -75,7 +90,7 @@ function checkPriorPeriods(row: Release) {
   }
 }
 
-function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[]): Summary {
+function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[], history: boolean): Summary {
   if (!rows.length) return { status: 'pending', inserted: 0, unchanged: 0, issues: [{ period: target, code: 'no_data' }] }
   const expected = feed === 'china' ? ['cn.cpi.yoy','cn.ppi.yoy','cn.m1.yoy','cn.m2.yoy']
     : catalog.filter(i => feedFamilies[feed].includes(i.family) &&
@@ -118,12 +133,32 @@ function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[]): 
   }
 
   const issues: Issue[] = []
+  if (history && (feed === 'hicp' || feed === 'eu-prices') && !rows.some(row=>row.vintage==='current')) {
+    issues.push({period:target,code:'missing_current'})
+  }
   if ((feed === 'fed' || feed === 'claims') && dataset(db) === 'live') {
     for (const period of feed === 'fed' ? fedDates(target) : claimsDates(target)) {
       if (!periods.has(period)) issues.push({ period, code: 'missing_week' })
     }
   }
   const cutoff = new Date().toISOString()
+  if (history && dataset(db) === 'live' && !quarterly(feed)) {
+    // Entirely absent dates have no row to trigger the per-cell check
+    // below. Do not revoke an older observation on an incomplete download.
+    for (const family of feedFamilies[feed]) {
+      const calendar = sessions(db,family,target,cutoff)
+      if (!calendar) continue
+      const ids = catalog.filter(i=>i.family===family).map(i=>i.id)
+      for (const period of calendar.expected) {
+        if (!periods.has(period)) for (const indicatorId of ids) issues.push({period,indicatorId,code:'missing_session'})
+      }
+      for (const period of calendar.closed) {
+        for (const indicatorId of ids) if (periods.get(period)?.has(indicatorId)) {
+          issues.push({period,indicatorId,code:'calendar_conflict'})
+        }
+      }
+    }
+  }
   for (const [period, actual] of periods) {
     for (const indicatorId of expected) {
       if (!actual.has(indicatorId)) {
@@ -176,7 +211,7 @@ export async function collectBatch(db: DatabaseSync, feed: Feed, target: string,
   try {
     const rows = await read() // No network waits in SQLite transactions.
     return transaction(db, () => {
-      const summary = ingest(db, feed, target, rows)
+      const summary = ingest(db, feed, target, rows, slot.endsWith(':history'))
       complete(db, lease)
       return log(summary)
     })

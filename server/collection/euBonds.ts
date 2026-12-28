@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Indicator, Observation, Release, Source } from '../data/types.ts'
-import { checkTradingDate, localDate, validateMonth } from './csv.ts'
+import { checkTradingDate, localDate, monthRange } from './csv.ts'
 
 export const euBondSource: Source = {
   id: 'riksbank', name: 'Sveriges Riksbank, SWEA',
@@ -16,14 +16,15 @@ export const euBondIndicators: Indicator[] = Object.entries(countries).map(([ser
   level: 'B', annualized: false, validFrom: null, sourceId: euBondSource.id,
 }))
 
-function monthUrl(month: string) {
-  const end = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10)
-  return 'https://api.riksbank.se/swea/v1/Observations/ByGroup/100/' + month + '-01/' + end
+function monthUrl(month: string, through = month) {
+  const { start, end } = monthRange(month, through)
+  return 'https://api.riksbank.se/swea/v1/Observations/ByGroup/100/' + start + '/' + end
 }
 
 // Group 100 includes other countries. Keep each source date separate, including
 // one-sided quotes, so that the pipeline can retire a missing input after a revision.
-function parse(month: string, rows: unknown, capturedAt: string): Release[] {
+function parse(month: string, rows: unknown, capturedAt: string, through = month): Release[] {
+  const url = monthUrl(month,through)
   if (!Array.isArray(rows)) throw new Error('check_manually')
   const today = localDate(zone, capturedAt)
   const dates = new Map<string, Map<string, number>>()
@@ -34,7 +35,9 @@ function parse(month: string, rows: unknown, capturedAt: string): Release[] {
     // Riksbank international rates are published the following day, around 09:10.
     // The API does not expose a precise fixing time. Never backdate publication.
     if (typeof date !== 'string' || date >= today || !Number.isFinite(value)) throw new Error('check_manually')
-    checkTradingDate(date, month, today)
+    const target = date.slice(0,7)
+    if (target < month || target > through) throw Error('check_manually')
+    checkTradingDate(date, target, today)
     const pair = dates.get(date) ?? new Map<string, number>()
     if (pair.has(seriesId)) throw new Error('check_manually')
     pair.set(seriesId, value)
@@ -50,7 +53,7 @@ function parse(month: string, rows: unknown, capturedAt: string): Release[] {
       })
     }
     return {
-      family: 'EU-BONDS', vintage: 'daily', period, sourceId: euBondSource.id, url: monthUrl(month),
+      family: 'EU-BONDS', vintage: 'daily', period, sourceId: euBondSource.id, url,
       locator: 'SWEA 100，' + period + '，' + keys.filter(k => pair.has(k)).join('、') + '，单位 %',
       zone, timeBasis: 'retrieval', firstSeenAt: capturedAt, knownAt: capturedAt, plannedAt: null, releasedAt: null,
       observations,
@@ -71,20 +74,25 @@ async function waitForSlot() {
 }
 
 export async function fetchEuBonds(month: string, request: typeof fetch = fetch): Promise<Release[]> {
-  validateMonth(month)
-  if (month + '-01' >= localDate(zone, new Date().toISOString())) throw new Error('not_due')
+  return fetchEuBondRange(month, month, request)
+}
+
+export async function fetchEuBondRange(month: string, through: string, request: typeof fetch = fetch) {
+  const url = monthUrl(month,through)
+  const limit = month === through ? 65_536 : 524_288
+  if (through + '-01' >= localDate(zone, new Date().toISOString())) throw new Error('not_due')
   if (request === fetch) await waitForSlot()
-  const response = await request(monthUrl(month), { redirect: 'error', signal: AbortSignal.timeout(20_000) })
+  const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(20_000) })
     .catch(() => { throw new Error('read_failed') })
   if (!response.ok) throw new Error('http_' + response.status)
   if (response.status === 204) return []
   if (response.status !== 200 || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')
-    || Number(response.headers.get('content-length')) > 65_536) throw new Error('check_manually')
+    || Number(response.headers.get('content-length')) > limit) throw new Error('check_manually')
   const body = await response.text().catch(() => { throw new Error('read_failed') })
-  if (body.length > 65_536) throw new Error('check_manually')
+  if (body.length > limit) throw new Error('check_manually')
   let rows: unknown
   try { rows = JSON.parse(body) } catch { throw new Error('check_manually') }
-  return parse(month, rows, new Date().toISOString())
+  return parse(month, rows, new Date().toISOString(),through)
 }
 
 // Source: Sveriges Riksbank. Group 100, selected dates and series.

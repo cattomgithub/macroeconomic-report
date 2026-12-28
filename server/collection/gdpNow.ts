@@ -1,8 +1,13 @@
-import { htmlDocument } from './documents.ts'
+import { unzipSync, zipSync } from 'fflate'
+import { htmlDocument, xmlDocument } from './documents.ts'
+import { readWorkbookSheet } from './workbook.ts'
+import type { SheetData } from 'read-excel-file/node'
 import type { Indicator, Release, Source } from '../data/types.ts'
 import { localDate } from './csv.ts'
 
 const url = 'https://www.atlantafed.org/en/research-and-data/data/gdpnow/current-and-past-gdpnow-commentaries'
+export const gdpNowCommentaryUrl = url
+export const gdpNowArchiveUrl = 'https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/research-and-data/data/gdpnow/GDPTrackingModelDataAndForecasts.xlsx'
 const zone = 'America/New_York'
 const family = 'US-GDPNOW', indicatorId = 'us.gdpnow', sourceId = 'atlanta-fed'
 const ordinals = ['first', 'second', 'third', 'fourth']
@@ -29,6 +34,107 @@ function release(period: string, date: string, value: number, seen: string): Rel
 
 function checkPeriod(period: string) {
   if (!/^20\d\d-Q[1-4]$/.test(period)) throw new Error('check_manually')
+}
+
+// Accept the official post-launch TrackingArchives sheet or its projection
+// onto the three named columns. Excel dates here are labels at UTC midnight.
+export function parseGdpNowArchive(sheetName: string, rows: SheetData, seen: string): Release[] {
+  const today = localDate(zone,seen)
+  if (sheetName !== 'TrackingArchives' || !rows.length || rows.length > 20_000) throw Error('check_manually')
+  const [header, ...data] = rows
+  const [dateColumn, targetColumn, modelColumn] = ['Forecast Date','Quarter being forecasted','GDP Nowcast'].map(name => {
+    const i = header.indexOf(name)
+    if (i < 0 || header.lastIndexOf(name) !== i) throw Error('check_manually')
+    return i
+  })
+  const dateLabel = (cell: unknown) => {
+    if (!(cell instanceof Date) || !Number.isFinite(+cell) || +cell % 86400000) throw Error('check_manually')
+    return cell.toISOString().slice(0,10)
+  }
+  const result: Release[] = []
+  let previous = ''
+  for (const row of data) {
+    const target = dateLabel(row[targetColumn])
+    if (target < '2024-01-01' || target > '2026-09-30') continue
+    const end = ['03-31','06-30','09-30','12-31'].indexOf(target.slice(5))
+    const date = dateLabel(row[dateColumn])
+    const value = row[modelColumn]
+    const start = new Date(Date.UTC(+target.slice(0,4),3*end,1)).toISOString().slice(0,10)
+    if (end < 0 || date < start || date <= previous || date > today ||
+        Date.parse(date) - Date.parse(target) > 92*86400000 || [0,6].includes(new Date(date).getUTCDay()) ||
+        typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) >= 100) throw Error('check_manually')
+    previous = date
+    const period = target.slice(0,4) + '-Q' + (end+1)
+    const item = release(period,date,value,seen)
+    result.push({...item, url:gdpNowArchiveUrl, locator:item.locator + '，TrackingArchives，GDP Nowcast'})
+  }
+  return result
+}
+
+const maxArchiveBytes = 16 * 1024 * 1024
+const archiveSheet = 'TrackingArchives'
+
+// The official file exceeds the ordinary 8 MiB workbook limit. Keep the
+// generic reader's limits intact and pass it only this sheet plus metadata.
+async function archiveRows(bytes: Buffer): Promise<SheetData> {
+  const needed = new Set(['[Content_Types].xml','_rels/.rels','xl/workbook.xml',
+    'xl/_rels/workbook.xml.rels','xl/styles.xml','xl/sharedStrings.xml'])
+  const names = new Set<string>()
+  let total = 0
+  const parts = unzipSync(bytes,{filter({name,originalSize}) {
+    total += originalSize
+    if (names.size >= 512 || names.has(name) || name.includes('..') || name.startsWith('/') || name.includes('\\') ||
+      /vbaProject\.bin$/i.test(name) || originalSize > 2 * maxArchiveBytes || total > 8 * maxArchiveBytes) {
+      throw Error('check_manually')
+    }
+    names.add(name)
+    return needed.has(name)
+  }})
+  const xml = (name: string) => xmlDocument(new TextDecoder('utf-8',{fatal:true}).decode(parts[name]))
+  const sheet = Array.from(xml('xl/workbook.xml').getElementsByTagNameNS('*','sheet'))
+    .filter(s=>s.getAttribute('name')===archiveSheet)
+  const id = sheet[0]?.getAttribute('r:id')
+  if (!id || sheet.length!==1) throw Error('check_manually')
+  const links = Array.from(xml('xl/_rels/workbook.xml.rels').getElementsByTagNameNS('*','Relationship'))
+    .filter(r=>r.getAttribute('Id')===id)
+  if (links.length!==1 || links[0].hasAttribute('TargetMode') ||
+    !links[0].getAttribute('Type')?.endsWith('/worksheet')) throw Error('check_manually')
+  const target = links[0].getAttribute('Target') ?? ''
+  if (!/^(?:\/xl\/)?worksheets\/sheet\d+\.xml$/.test(target)) throw Error('check_manually')
+  const path = target.startsWith('/') ? target.slice(1) : 'xl/'+target
+  if (!names.has(path)) throw Error('check_manually')
+  const data = unzipSync(bytes,{filter:r=>r.name===path && r.originalSize<=maxArchiveBytes})
+  if (!data[path]) throw Error('check_manually')
+  const subset = zipSync({...parts,...data},{level:1})
+  return readWorkbookSheet(Buffer.from(subset),archiveSheet)
+}
+
+export async function fetchGdpNowHistory(from: string, to: string, request: typeof fetch = fetch): Promise<Release[]> {
+  checkPeriod(from)
+  checkPeriod(to)
+  if (from<'2024-Q1' || to>'2026-Q3' || from>to) throw Error('invalid_range')
+  const response = await request(gdpNowArchiveUrl,{redirect:'error',signal:AbortSignal.timeout(45_000)})
+    .catch(()=>{throw Error('read_failed')})
+  if (response.status!==200) throw Error('http_'+response.status)
+  const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+  if (!response.body || Number(response.headers.get('content-length'))>maxArchiveBytes ||
+    (mime!=='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' &&
+      mime!=='application/octet-stream')) throw Error('check_manually')
+  const chunks: Uint8Array[] = []
+  let size=0
+  try {
+    for await (const chunk of response.body) {
+      size+=chunk.byteLength
+      if (size>maxArchiveBytes) break
+      chunks.push(chunk)
+    }
+  } catch { throw Error('read_failed') }
+  if (size>maxArchiveBytes) throw Error('check_manually')
+  const seen=new Date().toISOString()
+  try {
+    const rows=await archiveRows(Buffer.concat(chunks))
+    return parseGdpNowArchive(archiveSheet,rows,seen).filter(r=>r.period>=from && r.period<=to)
+  } catch { throw Error('check_manually') }
 }
 
 export function parseGdpNow(period: string, html: string, seen: string): Release[] {

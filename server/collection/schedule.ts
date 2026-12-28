@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import type { Release } from '../data/types.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Cron } from 'croner'
 import { dataset } from '../db.ts'
@@ -56,7 +57,7 @@ const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: timezone })
 const localTime = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit' })
 const monthlyEuro = ['hicp', 'eu-prices', 'eu-unemployment', 'eu-retail', 'eu-confidence', 'eu-trade', 'de-output'] as const
 
-function shift(period: string, steps: number) {
+export function shift(period: string, steps: number) {
   const quarter = period.includes('Q')
   const scale = quarter ? 4 : 12
   const index = Number(period.slice(0, 4)) * scale + Number(period.slice(quarter ? 6 : 5)) - 1 + steps
@@ -194,7 +195,10 @@ export function blockedProviders(db: DatabaseSync, slot: string) {
   return new Set(blocked.map(row => providerOf(String(row.feed))))
 }
 
-export async function runTasks(db: DatabaseSync, tasks: Task[], slot: string, request: typeof fetch = fetch) {
+type RangeReader = (task: Task, request: typeof fetch, fallback: () => Promise<Release[]>) => Promise<Release[]>
+
+export async function runTasks(db: DatabaseSync, tasks: Task[], slot: string, request: typeof fetch = fetch,
+  rangeReader?: RangeReader) {
   if (dataset(db) !== 'live') throw new Error('live_database_required')
   const outcomes = []
   const stopped = blockedProviders(db, slot)
@@ -218,8 +222,10 @@ export async function runTasks(db: DatabaseSync, tasks: Task[], slot: string, re
     }
     const result = await collectBatch(db, feed, target, requiredDay ? slot + ':day' : slot, async () => {
       if (outcomes.length && request === fetch) await delay(1000)
-      const sharedFile = ['jgb', 'stat-jp', 'gdpnow', 'pbc', 'banca-italia', 'nbs', 'jp-trade', 'jp-gdp'].includes(provider)
-      const rows = await readers[feed](target, sharedFile ? cached : request)
+      const sharedFile = ['jgb', 'stat-jp', 'gdpnow', 'pbc', 'banca-italia', 'nbs', 'jp-trade', 'jp-gdp',
+        'jp-spending', 'fed', 'ecb', 'boj'].includes(provider)
+      const read = () => readers[feed](target, sharedFile ? cached : request)
+      const rows = await (rangeReader ? rangeReader({feed,target},request,read) : read())
       // A historical backfill may use the last observation in the month.
       // A current-day check must never report a previous operation as today's result.
       if (requiredDay && !rows.some(row => row.period === requiredDay)) throw new Error('no_current_operation')

@@ -76,14 +76,14 @@ const cpiNote = '定日原稿已核，直连受阻，支持导入已核文本'
 
 const usa: Row[] = [
   ...['us.gdp.annualized', 'us.gdp.pce', 'us.gdp.equipment', 'us.gdp.net_exports']
-    .map(id => listed(11, id, verified('BEA', '第一季度三版原稿与同期 NIPA 季表核对', true), usGrowth)),
+    .map(id => listed(11, id, verified('BEA', '2025 年四季度至 2026 年三季度，三版原稿与同期 NIPA 季表核对', true), usGrowth)),
   ...[['manufacturing', '制造业'], ['services', '服务业']].flatMap(([sector, name]) => [
     usGrowth(12, 'us.ism.' + sector, 'ISM ' + name + ' PMI', '月', '点', '扩散指数，50 为分界', ism),
     usGrowth(12, 'us.ism.' + sector + '.orders', 'ISM ' + name + '新订单', '月', '点', '新订单扩散指数', ism, 'B'),
     usGrowth(12, 'us.ism.' + sector + '.jobs', 'ISM ' + name + '就业', '月', '点', '就业扩散指数', ism, 'B'),
     usGrowth(12, 'us.ism.' + sector + '.prices', 'ISM ' + name + '支付价格', '月', '点', '支付价格扩散指数', ism, 'B'),
   ]),
-  listed(13, 'us.gdpnow', verified('亚特兰大联储', '模型估计，按更新日留版，不计为官方 GDP 公布值或调查共识', true), usGrowth),
+  listed(13, 'us.gdpnow', verified('亚特兰大联储', '12 个目标季度，按模型更新日留版，独立于官方 GDP 及调查共识', true), usGrowth),
   ...['us.pce.yoy', 'us.pce.mom', 'us.core_pce.yoy', 'us.core_pce.mom']
     .map(id => listed(15, id, verified('BEA', '按新闻稿统计月及季调口径核对', true), usPrices)),
   ...['us.cpi.mom', 'us.cpi.yoy', 'us.core_cpi.mom', 'us.core_cpi.yoy'].map(id => sample(16, id, cpiNote)),
@@ -131,13 +131,13 @@ const customs = '海关总署'
 
 const china: Row[] = [
   ...['cn.gdp.yoy', 'cn.gdp.qoq']
-    .map(id => listed(34, id, verified('国家统计局', '核对同季不变价同比和季调环比', true), cnGrowth)),
+    .map(id => listed(34, id, verified('国家统计局', '核对 11 个季度，2025-Q4 季调环比保留初报和后期表列修订', true), cnGrowth)),
   cnGrowth(34, 'cn.gdp.target', '年度增长目标', '年', '%', '政府工作报告原目标或区间', '国务院'),
   cnGrowth(34, 'cn.gdp.nominal.yoy', '名义 GDP', '季', '%', '现价，当季同比', nbs),
   cnGrowth(34, 'cn.gdp.price_gap', '名义与实际增长差', '季', '百分点', '名义同比减实际同比',
     pending('同季 GDP', '待核两种增速的同版数据'), 'B'),
   ...['cn.pmi.manufacturing', 'cn.pmi.nonmanufacturing', 'cn.pmi.output', 'cn.pmi.orders', 'cn.pmi.output_prices']
-    .map(id => listed(35, id, verified('国家统计局', '11 月原稿及表格核验，12 月发布仍待实证', true), cnGrowth)),
+    .map(id => listed(35, id, verified('国家统计局', '2024 年 1 月至 2026 年 11 月，年末历史摘表和当期发布分开', true), cnGrowth)),
   calculation(cnGrowth, 35, 'cn.pmi.output_orders', '制造业产需差', '月',
     verified('国家统计局同一原稿', '11 月生产指数与新订单指数之差 1.1 个指数点'), 'B'),
   cnGrowth(36, 'cn.ratingdog.manufacturing', 'RatingDog 制造业 PMI', '月', '点', '与官方系列分开，标注更名', sp),
@@ -147,7 +147,7 @@ const china: Row[] = [
   listed(null, 'cn.unemployment', verified('国家统计局', '全国当月调查失业率，区别于城市分组', true), cnLabor),
   ...['cn.investment.total', 'cn.investment.manufacturing', 'cn.investment.real_estate', 'cn.investment.infrastructure_broad']
     .map(id => listed(38, id, verified('国家统计局', '2026 年 11 月累计数据，基建含电热气水', true), cnGrowth)),
-  listed(38, 'cn.investment.infrastructure', verified('国家统计局', '2025 年 11 月明确剔除电热气水，独立历史序列', true), cnGrowth),
+  listed(38, 'cn.investment.infrastructure', verified('国家统计局', '19 期明确剔除电热气水，不与宽口径合并', true), cnGrowth),
   ...['cn.housing.area', 'cn.housing.sales']
     .map(id => listed(39, id, verified('国家统计局', '分别保留面积与金额，均为年初累计', true), cnFiscal)),
   ...['cn.housing.new', 'cn.housing.used'].map(id =>
@@ -158,19 +158,19 @@ const china: Row[] = [
     verified('国家统计局同月价格指数', '3 月原稿复算为 −0.5 个百分点')),
   listed(44, 'cn.afre.ytd', verified('中国人民银行', '2025 年全年和 2026 年前三个季末累计，独立于单月增量', true)),
   ...['cn.afre.stock', 'cn.afre.stock.yoy', 'cn.afre.monthly', 'cn.afre.government']
-    .map(id => listed(44, id, verified('中国人民银行', '存量及同比取金融统计稿，月增量取分月表', true), cnFiscal)),
+    .map(id => listed(44, id, verified('中国人民银行', '金融统计稿、年度存量表及增量表。三期存量差异另列', true), cnFiscal)),
   cnFiscal(44, 'cn.afre.private', '私人部门融资', '月', '亿元', '按融资主体归类',
     missing('扣除政府债仍含其他公共部门，需确定主体分类源')),
   ...['cn.loans.rmb', 'cn.loans.households', 'cn.loans.enterprise']
-    .map(id => listed(45, id, verified('中国人民银行', '1 月原稿明示当月新增，11 月仅累计，新增仍缺', true), cnFiscal)),
+    .map(id => listed(45, id, verified('中国人民银行', '2025 年 1 月转载交叉核验、2026 年 1 月原稿。仅采明示单月新增', true), cnFiscal)),
   ...['cn.loans.rmb.stock', 'cn.loans.households.stock', 'cn.loans.enterprise.stock']
-    .map(id => listed(45, id, verified('中国人民银行', '11 月信贷表月末余额，不用于替代单月新增', true), cnFiscal)),
+    .map(id => listed(45, id, verified('中国人民银行', '信贷表的 23 个月末余额，不用于替代单月新增', true), cnFiscal)),
   ...['cn.m1.yoy', 'cn.m2.yoy']
-    .map(id => listed(42, id, verified('中国人民银行', '11 月货币余额同比，M1 限新口径', true), cnMoney)),
+    .map(id => listed(42, id, verified('中国人民银行', '2025 年 1 月起共 23 期。首月为两份政府转载一致，M1 限新口径', true), cnMoney)),
   calculation(cnMoney, 42, 'cn.m1_m2', 'M1 与 M2 剪刀差', '月',
     verified('中国人民银行同月货币数据', '3 月原稿复算为 −3.4 个百分点')),
   ...['cn.lpr.1y','cn.lpr.5y'].map(id =>
-    listed(43, id, verified('全国银行间同业拆借中心，经人民银行', '同日不同期限独立读取', true), cnMoney)),
+    listed(43, id, verified('全国银行间同业拆借中心，经人民银行', '2024 年 1 月至 2026 年 12 月，两个期限独立读取', true), cnMoney)),
   listed(43, 'cn.repo.7d', verified('中国人民银行', '旧固定利率历史，仅限原稿明示的 7 天期', true), cnMoney),
   listed(43, 'cn.repo.overnight', verified('中国人民银行', '2026 年 11 月 2 日起的隔夜利率，与 7 天期分列', true), cnMoney),
   listed(43, 'cn.rrr', verified('中国人民银行', '同日按不同适用机构分开，不合并调整幅度', true), cnMoney),
@@ -208,9 +208,9 @@ const europe: Row[] = [
     missing('需明确国家范围、统一调查和加权方式')),
   eaGrowth(58, 'de.ifo', '德国 Ifo 商业景气', '月', '点', '总体商业景气指数，跟踪基期', licensed('ifo')),
   eaGrowth(58, 'de.zew', '德国 ZEW 经济景气', '月', '点', '经济预期调查差额', licensed('ZEW')),
-  listed(59, 'ea.hicp.yoy', verified('Eurostat', '已核初值与终值原稿，接口仅供现行版', true)),
+  listed(59, 'ea.hicp.yoy', verified('Eurostat', '2026 年 1–11 月快报、首次月报及当前值，7 月当前值有未决冲突', true)),
   ...['ea.core_hicp.yoy', 'ea.hicp.energy', 'ea.hicp.services']
-    .map(id => listed(59, id, verified('Eurostat', 'EA21 全部项目以外的分类，2026 年起', true), eaPrices)),
+    .map(id => listed(59, id, verified('Eurostat', '2026 年 1–11 月保留三版，5、6 月部分现值有未决冲突', true), eaPrices)),
   listed(60, 'ea.wages', verified('ECB INW', '含、剔除一次性支付分别核对，区别于前瞻工资跟踪值', true), eaLabor),
   ...['ea.unemployment', 'ea.retail', 'ea.confidence']
     .map(id => listed(61, id, verified('Eurostat', '校验 EA21、季调方式与单位', true), eaLabor)),
@@ -276,13 +276,13 @@ const fx = group('全球', '外汇')
 const goods = group('全球', '商品与贵金属')
 const equity = group('全球', '权益')
 const market = licensed('Wind Alice、富途牛牛', '已核 Wind 日频和富途日线，估值时刻、延迟及留存权限待核')
-const indexSource = verified('同花顺金融数据 API', '12 月 21 至 25 日逐日核对，Wind 与同花顺两位小数一致，原值精度有差异。仅本机留存同花顺收盘', true)
+const indexSource = verified('同花顺金融数据 API', '本机 66 个交易日，仅 12 月 21 至 25 日另经 Wind 两位小数核对', true)
 function checkedSeries(target: string, source: string) {
   const item = [...windChecks.values()].find(s => s.target === target)!
   const scope = item.candidate ? '候选' : '仅核读取'
   return licensed(source, 'Wind ' + item.symbol + '（' + scope + '）。' + item.limitation)
 }
-const ust = verified('美国财政部', '4 月交易日 CSV 与 XML 交叉核对通过', true)
+const ust = verified('美国财政部', '2024 年至本次核验共 745 日，其中 2026 年 4 月与 XML 交叉核对', true)
 const ecb = verified('ECB', '日参考汇率实测，不能代表事件后分钟行情', true)
 const korea = '韩国关税厅'
 

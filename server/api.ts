@@ -10,6 +10,8 @@ import { coverage, matrix, summarize } from './collection/coverage.ts'
 import { channelStatus, localMetric, marketChecks, marketDay, pmiChecks, validReviewRange } from './collection/commercial/review.ts'
 import { calculate } from './collection/derived.ts'
 import { recentQuality } from './collection/pipeline.ts'
+import { historyAudit, historySeries, validHistoryRange } from './collection/history.ts'
+import { sourceConflict } from './collection/conflicts.ts'
 import { previewAt } from './collection/previews.ts'
 import { windowStatus } from './collection/releaseWindow.ts'
 import { evidenceAt } from './collection/evidence.ts'
@@ -65,6 +67,22 @@ export function buildApi(path: string) {
   }))
   app.get('/api/coverage', () => ({ dataset: mode, totals: summarize(coverage), matrix, coverage }))
   app.get('/api/quality', () => ({ dataset: mode, rows: recentQuality(db) }))
+  type Range = Cutoff & {from:string, to:string}
+  app.get<{ Querystring: Range }>('/api/history', ({query},reply) => {
+    const asOf = cutoff(query.asOf)
+    if (!asOf || !validHistoryRange(query.from,query.to)) return reply.code(400).send({ error:'invalid_range_or_cutoff' })
+    db.exec('BEGIN')
+    try { return { dataset:mode, ...historyAudit(db,query.from,query.to,asOf) } } finally { db.exec('ROLLBACK') }
+  })
+  app.get<{ Params: {id:string}, Querystring: Range }>('/api/history/:id', ({params,query},reply) => {
+    const asOf = cutoff(query.asOf)
+    if (!asOf || !validHistoryRange(query.from,query.to)) return reply.code(400).send({ error:'invalid_range_or_cutoff' })
+    db.exec('BEGIN')
+    try {
+      const result = historySeries(db,params.id,query.from,query.to,asOf)
+      return result ? { dataset:mode, ...result } : reply.callNotFound()
+    } finally { db.exec('ROLLBACK') }
+  })
   app.get<{ Querystring: Cutoff }>('/api/channels', ({ query }, reply) => {
     const asOf = cutoff(query.asOf)
     if (!asOf) return reply.code(400).send({ error: 'invalid_cutoff' })
@@ -131,7 +149,9 @@ export function buildApi(path: string) {
         }
         const { validFrom, scope, ...value } = fact.observation
         const observation = scope ? { ...value, scope } : value
-        return { dataset: mode, asOf, ...fact, observation, indicator: { ...fact.indicator, validFrom: validFrom || null } }
+        const conflict = sourceConflict(fact,asOf)
+        return { dataset: mode, asOf, ...fact, observation, ...(conflict && {warning:'source_conflict'}),
+          indicator: { ...fact.indicator, validFrom: validFrom || null } }
       } finally { db.exec('ROLLBACK') }
     })
 

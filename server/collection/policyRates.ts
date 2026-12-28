@@ -170,7 +170,9 @@ function effectiveAsOf(history: Document, day: string, rates: number[]) {
   let previous = ''
   for (const tr of table.tBodies[0].rows) {
     const cells = Array.from(tr.cells, c => clean(c.textContent))
-    const d = /^(\d{1,2}) ([A-Za-z]+)\.?$/.exec(cells[1])
+    const dateCell = tr.cells[1]?.cloneNode(true) as Element | undefined
+    dateCell?.querySelectorAll('sup').forEach(note => note.remove())
+    const d = /^(\d{1,2}) ([A-Za-z]+)\.?$/.exec(clean(dateCell?.textContent ?? ''))
     check(cells.length === 6 && d)
     const month = months.find(m => m === d[2] || m.slice(0, 3) === d[2])
     const when = date(d[1] + ' ' + month + ' ' + cells[0])
@@ -189,11 +191,22 @@ async function ecbDecision(day: string, url: string, doc: Document, request: typ
   const headers = [...doc.querySelectorAll('main h2')].filter(h => clean(h.textContent) === 'Key ECB interest rates')
   check(headers.length === 1 && headers[0].nextElementSibling?.tagName === 'P')
   const section = clean(headers[0].nextElementSibling.textContent)
-  const parts = section.split(/\bthe interest rates on the deposit facility, the main refinancing operations and the marginal lending facility will /i)
+  // The September 2024 framework decision states DFR and MRO separately.
+  // Earlier decisions list MRO, marginal lending and DFR, in that order.
+  if (day === '2024-09-12') {
+    const split = /Accordingly, the deposit facility rate will be decreased to (\d\.\d{2})%\. The interest rates on the main refinancing operations and the marginal lending facility will be decreased to (\d\.\d{2})% and (\d\.\d{2})% respectively\. The changes will take effect from (\d+ September 2024)\.$/.exec(section)
+    check(split && date(split[4]) === '2024-09-18' && Math.round((+split[2] - +split[1]) * 100) === 15 &&
+      Math.round((+split[3] - +split[2]) * 100) === 25)
+    return ecbRelease(day,url,date(split[4]),new Date().toISOString(),+split[1],+split[2])
+  }
+  const oldOrder = day < '2024-09-12'
+  const parts = section.split(oldOrder
+    ? /\bthe interest rate on the main refinancing operations and the interest rates on the marginal lending facility and the deposit facility will /i
+    : /\bthe interest rates on the deposit facility, the main refinancing operations and the marginal lending facility will /i)
   check(parts.length === 2)
   const m = /^(remain unchanged at|be increased to|be decreased to|be reduced to) (-?\d{1,2}\.\d{2})%, (-?\d{1,2}\.\d{2})% and (-?\d{1,2}\.\d{2})% respectively(?:, with effect from (\d{1,2} [A-Za-z]+ 20\d\d))?\.$/.exec(parts[1])
   check(m)
-  const rates = [+m[2], +m[3], +m[4]]
+  const rates = oldOrder ? [+m[4], +m[2], +m[3]] : [+m[2], +m[3], +m[4]]
   const unchanged = m[1] === 'remain unchanged at'
   check(rates[0] <= rates[1] && rates[1] <= rates[2] && unchanged === !m[5])
   const effective = unchanged ? effectiveAsOf(await page(ecbHistory, request), day, rates) : date(m[5])
@@ -228,9 +241,11 @@ export async function fetchEcbRates(month: string, request: typeof fetch = fetch
 }
 
 const change = 'Change in the Guideline for Money Market Operations'
+const julyChange = change + ' and Decision on the Plan for the Reduction of the Purchase Amount of Japanese Government Bonds'
 const statement = 'Statement on Monetary Policy'
 export function parseBojRate(day: string, raw: string, seen: string): Release {
-  const text = clean(raw)
+  // In July 2024 the same paper also specified a JGB purchase plan.
+  const text = day === '2024-07-31' ? clean(raw).replace(julyChange,change) : clean(raw)
   const header = /^([A-Za-z]+ \d{1,2}, 20\d\d) Bank of Japan (Change in the Guideline for Money Market Operations|Statement on Monetary Policy) /.exec(text)
   check(header && date(header[1]) === day)
   const parts = text.split(' to set the following guideline for money market operations for the intermeeting period: ')
@@ -256,7 +271,7 @@ export async function fetchBojRates(month: string, request: typeof fetch = fetch
   const days = new Map<string, string>()
   for (const link of directory.querySelectorAll('tr td a[href]')) {
     const title = clean(link.textContent).replace(/ \[PDF [\d,]+KB\]$/, '')
-    if (title !== change && title !== statement) continue
+    if (title !== change && title !== statement && !(month === '2024-07' && title === julyChange)) continue
     const url = link.getAttribute('href')!
     const m = /\/k(\d{2})(\d{2})(\d{2})a\.(?:pdf|htm)$/.exec(url)
     if (!m || '20' + m[1] + '-' + m[2] !== month) continue

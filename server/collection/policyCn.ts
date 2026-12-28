@@ -34,6 +34,22 @@ export const policyCnIndicators: Indicator[] = [
 ]
 
 const lprSuffix = '全国银行间同业拆借中心受权公布贷款市场报价利率(LPR)公告'
+// PBC Monetary Policy Department, by announcement date. A migrated or
+// pre-created path can carry a date different from publication.
+const lprArchive = new Map([
+  ['2024-01-22','5213262'], ['2024-02-20','5242639'], ['2024-03-20','5283413'],
+  ['2024-04-22','5333907'], ['2024-05-20','5356989'], ['2024-06-20','5380534'],
+  ['2024-07-22','5410019'], ['2024-08-20','5434827'], ['2024-09-20','5464069'],
+  ['2024-10-21','5482244'], ['2024-11-20','5511481'], ['2024-12-20','5539790'],
+  ['2025-01-20','5570711'], ['2025-02-20','5596122'], ['2025-03-20','5625437'],
+  ['2025-04-21','5677604'], ['2025-05-20','5714282'], ['2025-06-20','5750950'],
+  ['2025-07-21','5785724'], ['2025-08-20','5814699'], ['2025-09-22','2025100917205310604'],
+  ['2025-10-20','2025111413260464433'], ['2025-11-20','5906687'], ['2025-12-22','2025122208351884506'],
+  ['2026-01-20','2026012008464316247'], ['2026-02-24','2026022408185939559'], ['2026-03-20','2026032008304337760'],
+  ['2026-04-20','2026041714492978015'], ['2026-05-20','2026052008080196671'], ['2026-06-22','2026062208495122562'],
+  ['2026-07-20','2026072008093186869'], ['2026-08-20','2026082008353223017'], ['2026-09-20','2026092008384254324'],
+  ['2026-10-20','2026102008303870640'], ['2026-11-20','2026112008255480718'], ['2026-12-21','2026122108221324472'],
+].map(([day,key]) => [day.slice(0,7), { day, url: directories['CN-LPR'] + key + '/index.html' }]))
 const rrrTitle = '中国人民银行决定下调金融机构存款准备金率'
 const repoTitle = /^公开市场业务交易公告\[(20\d\d)\]第(\d+)号$/
 const normalize = (text: string) => text.normalize('NFKC').replace(/\s+/g, '')
@@ -123,12 +139,21 @@ export function parsePolicyCn(family: Family, month: string, url: string, html: 
   }
   check(day.startsWith(month))
   const key = url.slice(directories[family].length, -'/index.html'.length)
-  if (key.length === 19) check(key.startsWith(day.replaceAll('-', '')))
+  const dated = family === 'CN-LPR' ? lprArchive.get(month) : undefined
+  if (dated) check(dated.url === url && dated.day === day)
+  else if (key.length === 19) check(key.startsWith(day.replaceAll('-', '')))
   const date = day.slice(0, 4) + '年' + +day.slice(5, 7) + '月' + +day.slice(8) + '日'
   if (family === 'CN-LPR') {
     const prefix = '中国人民银行授权全国银行间同业拆借中心公布,' + date + '贷款市场报价利率(LPR)为:'
-    check(title === date + lprSuffix && text.startsWith(prefix))
-    const pair = /^1年期LPR为([\d.]+%),5年期以上LPR为([\d.]+%)。以上LPR在下一次发布LPR之前有效。$/.exec(text.slice(prefix.length))
+    // The July 2024 release has a second, separate publication-time notice.
+    const shifted = day === '2024-07-22'
+    const suffix = shifted ? lprSuffix.replace('公告','及调整发布时间公告') : lprSuffix
+    const sections = shifted ? text.split('。二、') : [text]
+    if (shifted) check(sections.length === 2 && sections[0].startsWith('一、') &&
+      sections[1].endsWith('自2024年7月22日起,将LPR发布时间由每月20日(遇节假日顺延)上午9:15调整为9:00。'))
+    const announcement = shifted ? sections[0].slice(2) + '。' : text
+    check(title === date + suffix && announcement.startsWith(prefix))
+    const pair = /^1年期LPR为([\d.]+%),5年期以上LPR为([\d.]+%)。以上LPR在下一次发布LPR之前有效。$/.exec(announcement.slice(prefix.length))
     check(pair)
     return [make(family, month, url, releasedAt, seen, lprLocator,
       [['cn.lpr.1y', rate(pair[1])], ['cn.lpr.5y', rate(pair[2])]])]
@@ -187,7 +212,6 @@ const archives = new Map([
   ['CN-REPO:2026-10', repo + '2026103008462393538/index.html'],
   ['CN-RRR:2025-05', directories['CN-RRR'] + '2025092212554653911/index.html'],
   ['CN-OVERNIGHT:2026-12', repo + '2026122508495332864/index.html'],
-  ['CN-LPR:2026-12', directories['CN-LPR'] + '2026122108221324472/index.html'],
 ])
 
 export async function fetchPolicyCn(family: Family, month: string, request: typeof fetch = fetch,
@@ -198,7 +222,8 @@ export async function fetchPolicyCn(family: Family, month: string, request: type
   if ((family === 'CN-REPO' && month >= transition.slice(0, 7))
     || (family === 'CN-OVERNIGHT' && month < transition.slice(0, 7))) return []
   const archive = month < current ? archives.get(family + ':' + month) : undefined
-  const fixed = source ?? (family === 'CN-REPO' || family === 'CN-RRR' ? archive : undefined)
+  const fixed = source ?? (family === 'CN-LPR' && month < current ? lprArchive.get(month)?.url
+    : family === 'CN-REPO' || family === 'CN-RRR' ? archive : undefined)
   const urls = fixed ? [fixed]
     : candidates(family, month, await readPbcPage(directories[family] + 'index.html', request) ?? '')
   if (!urls.length && archive) urls.push(archive)
@@ -217,3 +242,43 @@ export const fetchLpr = reader('CN-LPR')
 export const fetchRepo7d = reader('CN-REPO')
 export const fetchOvernight = reader('CN-OVERNIGHT')
 export const fetchRrr = reader('CN-RRR')
+
+// PBC, Q4 2024 Monetary Policy Report, section III. The two public
+// reposts identify the 5% exception. No clock time for the original
+// policy announcement is inferred from the later retrospective report.
+const rrrReview = '2026-12-28T09:45:05.000Z'
+const annualCuts = new Map([
+  ['2024-02-05','https://app.www.gov.cn/govdata/gov/202401/25/511522/article.html'],
+  ['2024-09-27','https://jrj.sh.gov.cn/SCGK194/20240927/aed2fab1ac42419082498a3e7b4151df.html'],
+])
+export function reviewedRrr(month: string, asOf: string): Release[] {
+  if (instant(asOf) < rrrReview) return []
+  return [...annualCuts].filter(([day])=>day.slice(0,7)===month).map(([period,copy])=>({
+    family:'CN-RRR', period, vintage:'historical.2024-Q4', sourceId:'pbc',
+    url:origin + '/goutongjiaoliu/113456/113469/5587716/2025022618190099812.pdf#page=20',
+    locator:'2024 年第四季度中国货币政策执行报告，三、下调金融机构存款准备金率，按生效日。范围核对 '+copy,
+    zone:'Asia/Shanghai', timeBasis:'retrieval', firstSeenAt:rrrReview, knownAt:rrrReview,
+    plannedAt:null, releasedAt:null,
+    observations:[{indicatorId:'cn.rrr',period,scope:'一般机构（不含已执行5%者）',value:-50,previous:null,before:null}],
+  }))
+}
+
+// Two independently named tenders on either side of the regime change.
+// The normal current-day poll must never issue these archive requests.
+const transitionDays = {
+  'repo-7d': ['2026102608470458194','2026102708510355509','2026102808465912088','2026102908501935376','2026103008462393538'],
+  overnight: ['2026110208540841613','2026110309140391220','2026110408563592581','2026110509101362150','2026110609100813149'],
+}
+
+export async function fetchTransition(feed: keyof typeof transitionDays, month:string, request:typeof fetch) {
+  const family = feed==='repo-7d' ? 'CN-REPO' : 'CN-OVERNIGHT'
+  const rows: Release[] = []
+  for (const key of transitionDays[feed]) {
+    const day = key.slice(0,4)+'-'+key.slice(4,6)+'-'+key.slice(6,8)
+    check(day.startsWith(month+'-') && day <= local.format(new Date()))
+    const result = await fetchPolicyCn(family,month,request,repo+key+'/index.html')
+    check(result.length===1 && result[0].period===day)
+    rows.push(result[0])
+  }
+  return rows
+}

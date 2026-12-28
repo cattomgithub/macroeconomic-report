@@ -1,6 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { forecastsAt, isOriginal, instant, observationAt, validPeriod } from '../data/store.ts'
+import { forecastsAt, isOriginal, instant, observationAt, observationWindow, validPeriod } from '../data/store.ts'
 import { catalog } from './catalog.ts'
+import { seriesBreaks, sourceConflict } from './conflicts.ts'
+import { eurostatBreak } from './eurostat.ts'
+import { dailyContinuity } from './historyCalendar.ts'
 
 type Definition = { inputs: string[], formula: string, unit: string, apply: (a: number, b: number, c: number) => number }
 const points = (a: number, b: number) => a - b
@@ -26,6 +29,7 @@ type Fact = NonNullable<ReturnType<typeof observationAt>>
 type Result = {
   metric: string, period: string, formula: string, window: number, unit: string, value: number,
   alignment?: { mode: 'same_trading_day', simultaneous: false, sources: string[], knownAt: string[] }
+  continuity?: 'period_checked' | 'calendar_checked' | 'observed_only'
   inputs: { observationIds: number[], forecast?: { sourceId: string, series: string, capturedAt: string } },
   knownAt: string
 }
@@ -99,40 +103,62 @@ function surprise(db: DatabaseSync, metric: string, fact: Fact, asOf: string): C
     observation.value - value, [fact], 1, { sourceId, series, capturedAt })
 }
 
+function continuity(db: DatabaseSync, facts: Fact[], asOf: string) {
+  const { indicator, observation } = facts.at(-1)!
+  const periods = facts.map(f => f.observation.period)
+  const start = periods[0], end = observation.period
+  if (indicator.family === 'CN-INDICES') {
+    const sessions = db.prepare(`WITH dates AS (
+        SELECT day,is_open,row_number() OVER (PARTITION BY day ORDER BY received_at DESC,receipt_id DESC) AS pos
+        FROM index_sessions JOIN commercial_receipts ON receipt_id=commercial_receipts.id
+        WHERE day BETWEEN ? AND ? AND received_at<=?
+      ) SELECT day,is_open FROM dates WHERE pos=1 ORDER BY day`).all(start,end,asOf)
+    const span = 1 + (Date.parse(end) - Date.parse(start)) / 86400000
+    const open = sessions.filter(row => row.is_open === 1)
+    return sessions.length === span && open.length === periods.length && open.every((row,i) => row.day === periods[i])
+      ? 'calendar_checked' : 'incomplete_window'
+  }
+  if (indicator.frequency === '日') return dailyContinuity(indicator.family, periods)
+  if (indicator.frequency === '月' || indicator.frequency === '季' || indicator.family === 'US-GDPNOW') {
+    const serial = (p: string) => Number(p.slice(0, 4)) * (p.includes('Q') ? 4 : 12) + Number(p.slice(p.includes('Q') ? 6 : 5))
+    return periods.every((p,i) => serial(p) === serial(start) + i) ? 'period_checked' : 'incomplete_window'
+  }
+  if (indicator.frequency === '周') {
+    return periods.every((p,i) => Date.parse(p) === Date.parse(start) + i * 604800000) ? 'period_checked' : 'incomplete_window'
+  }
+  return 'observed_only'
+}
+
 function history(db: DatabaseSync, metric: string, fact: Fact, asOf: string, window: number): Calculation {
   if (!Number.isInteger(window) || window < 2 || window > 252) return missing('invalid_window')
   const { indicator, observation } = fact
-  const periods = db.prepare(`SELECT DISTINCT o.period FROM observations o JOIN releases r ON r.id = o.release_id
-    WHERE o.indicator_id = ? AND o.period <= ? AND r.known_at <= ? ORDER BY o.period DESC LIMIT ?`)
-    .all(indicator.id, observation.period, asOf, window)
-  if (periods.length !== window) return missing('insufficient_history')
-  const facts = periods.map(row => observationAt(db, indicator.id, String(row.period), asOf)).reverse()
+  const facts = observationWindow(db, indicator.id, observation.period, asOf, window)
+  if (facts.length !== window) return missing('insufficient_history')
   if (!facts.every((f): f is Fact => f !== undefined)) return missing('incomplete_window')
-  if (facts.some(f => f.indicator.validFrom !== indicator.validFrom)) return missing('basis_mismatch')
-  const serial = (p: string) => Number(p.slice(0, 4)) * (p.includes('Q') ? 4 : 12) + Number(p.slice(p.includes('Q') ? 6 : 5))
+  if (facts.some(f=>sourceConflict(f,asOf))) return missing('source_conflict')
   const first = facts[0].observation
-  if (indicator.family === 'CN-INDICES') {
-    const sessions = db.prepare(`WITH dates AS (
-        SELECT day,is_open,row_number() OVER (PARTITION BY day ORDER BY received_at DESC) AS pos
-        FROM index_sessions JOIN commercial_receipts ON receipt_id=commercial_receipts.id
-        WHERE day BETWEEN ? AND ? AND received_at<=?
-      ) SELECT count(*) AS days, sum(is_open) AS trading FROM dates WHERE pos=1`)
-      .get(first.period,observation.period,asOf)
-    const span = 1 + (Date.parse(observation.period) - Date.parse(first.period)) / 86400000
-    if (sessions?.days !== span || sessions.trading !== window) return missing('incomplete_window')
+  // A break before the first observation is outside the comparison. A
+  // non-standard definition anywhere in the window remains incomparable.
+  if (facts.some((f,i) => {
+    const flag = eurostatBreak(indicator.id, f.release.locator)
+    return f.indicator.validFrom !== indicator.validFrom || flag === 'definition' || (flag === 'break' && i > 0)
+  })) return missing('basis_mismatch')
+  const boundary = seriesBreaks.get(indicator.family)
+  if (boundary && first.period < boundary && observation.period >= boundary) {
+    return missing('basis_mismatch')
   }
-  if ((indicator.frequency === '月' || indicator.frequency === '季') && serial(observation.period) - serial(first.period) !== window - 1) {
-    return missing('incomplete_window')
+  if (['年初累计','累计增量'].includes(indicator.change) && first.period.slice(0,4) !== observation.period.slice(0,4)) {
+    return missing('cumulative_reset')
   }
-  if (indicator.frequency === '周' && Date.parse(observation.period) - Date.parse(first.period) !== (window - 1) * 604800000) {
-    return missing('incomplete_window')
-  }
-  if (metric.startsWith('trend.')) {
-    return result(metric, observation.period, '窗口末值 − 窗口首值', changeUnit(fact),
+  const checked = continuity(db, facts, asOf)
+  if (checked === 'incomplete_window') return missing(checked)
+  const calc = metric.startsWith('trend.')
+    ? result(metric, observation.period, '窗口末值 − 窗口首值', changeUnit(fact),
       observation.value - first.value, facts, window)
-  }
-  const rank = facts.filter(f => f.observation.value <= observation.value).length
-  return result(metric, observation.period, '不高于当前值的观测数 ÷ 窗口观测数 × 100', '%', rank * 100 / window, facts, window)
+    : result(metric, observation.period, '不高于当前值的观测数 ÷ 窗口观测数 × 100', '%',
+      facts.filter(f => f.observation.value <= observation.value).length * 100 / window, facts, window)
+  if (calc.value !== null) calc.continuity = checked
+  return calc
 }
 
 export function calculate(db: DatabaseSync, metric: string, period: string, asOf: string, window = 20): Calculation {

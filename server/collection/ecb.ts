@@ -1,22 +1,22 @@
 import type { Release } from '../data/types.ts'
-import { checkTradingDate, csvRows, downloadCsv, localDate, validateMonth } from './csv.ts'
+import { checkTradingDate, csvRows, downloadCsv, localDate, monthRange } from './csv.ts'
 
 const zone = 'Europe/Berlin'
 const fx = { USD: 'fx.eurusd', JPY: 'fx.eurjpy' }
 const columns = ['KEY', 'FREQ', 'CURRENCY', 'CURRENCY_DENOM', 'EXR_TYPE', 'EXR_SUFFIX',
   'TIME_PERIOD', 'OBS_VALUE', 'OBS_STATUS', 'OBS_CONF', 'UNIT', 'UNIT_MULT']
 
-function csvUrl(month: string) {
-  validateMonth(month)
-  const end = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).toISOString().slice(0, 10)
+function csvUrl(month: string, through = month) {
+  const { start, end } = monthRange(month, through)
   return 'https://data-api.ecb.europa.eu/service/data/EXR/D.USD+JPY.EUR.SP00.A'
-    + '?startPeriod=' + month + '-01&endPeriod=' + end + '&format=csvdata'
+    + '?startPeriod=' + start + '&endPeriod=' + end + '&format=csvdata'
 }
 
-export function parseEcb(month: string, csv: string, capturedAt: string): Release[] {
-  const url = csvUrl(month)
+const historyLimit = 262_144
+export function parseEcb(month: string, csv: string, capturedAt: string, through = month): Release[] {
+  const url = csvUrl(month, through)
   const today = localDate(zone, capturedAt)
-  const [header, ...rows] = csvRows(csv)
+  const [header, ...rows] = csvRows(csv, month === through ? undefined : historyLimit)
   if (!header || new Set(header).size !== header.length || columns.some(c => !header.includes(c))) {
     throw new Error('check_manually')
   }
@@ -24,7 +24,9 @@ export function parseEcb(month: string, csv: string, capturedAt: string): Releas
   for (const cells of rows) {
     const row = Object.fromEntries(header.map((name, i) => [name, cells[i]]))
     const { CURRENCY: currency, TIME_PERIOD: period, OBS_VALUE: value, OBS_STATUS: status } = row
-    checkTradingDate(period, month, today)
+    const target = period?.slice(0,7)
+    if (!target || target < month || target > through) throw new Error('check_manually')
+    checkTradingDate(period, target, today)
     if (!Object.hasOwn(fx, currency) || row.KEY !== 'EXR.D.' + currency + '.EUR.SP00.A'
       || row.CURRENCY_DENOM !== 'EUR' || row.FREQ !== 'D' || row.EXR_TYPE !== 'SP00' || row.EXR_SUFFIX !== 'A'
       || row.UNIT !== currency || row.UNIT_MULT !== '0' || row.OBS_CONF !== 'F') throw new Error('check_manually')
@@ -59,10 +61,14 @@ export function parseEcb(month: string, csv: string, capturedAt: string): Releas
 }
 
 export async function fetchEcb(month: string, request: typeof fetch = fetch): Promise<Release[]> {
-  const url = csvUrl(month)
-  if (month > localDate(zone, new Date().toISOString()).slice(0, 7)) throw new Error('not_due')
-  const csv = await downloadCsv(url, request)
-  return parseEcb(month, csv, new Date().toISOString())
+  return fetchEcbRange(month, month, request)
+}
+
+export async function fetchEcbRange(from: string, to: string, request: typeof fetch = fetch) {
+  const url = csvUrl(from, to)
+  if (to > localDate(zone, new Date().toISOString()).slice(0, 7)) throw new Error('not_due')
+  const csv = await downloadCsv(url, request, from === to ? undefined : historyLimit)
+  return parseEcb(from, csv, new Date().toISOString(), to)
 }
 
 // European Central Bank, EXR. Selected fields from one monthly retrieval, with original values.

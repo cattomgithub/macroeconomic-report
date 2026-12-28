@@ -1,5 +1,5 @@
 import type { Observation, Release } from '../data/types.ts'
-import { checkTradingDate, csvRows, downloadCsv, localDate, validateMonth } from './csv.ts'
+import { checkTradingDate, csvRows, downloadCsv, localDate, monthRange, validateMonth } from './csv.ts'
 
 const zone = 'America/New_York'
 const feeds = {
@@ -16,7 +16,10 @@ function csvUrl(month: string, family: Family) {
 }
 
 export function parseTreasury(month: string, family: Family, csv: string, capturedAt: string): Release[] {
-  const url = csvUrl(month, family)
+  return curve(month, family, csv, capturedAt, csvUrl(month, family))
+}
+
+function curve(target: string, family: Family, csv: string, capturedAt: string, url: string): Release[] {
   const today = localDate(zone, capturedAt)
   const [headers, ...rows] = csvRows(csv)
   if (!headers || headers[0] !== 'Date' || new Set(headers.map(h => h.toLowerCase())).size !== headers.length) {
@@ -32,7 +35,8 @@ export function parseTreasury(month: string, family: Family, csv: string, captur
     const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(row[0])
     if (!match) throw new Error('check_manually')
     const period = match[3] + '-' + match[1] + '-' + match[2]
-    checkTradingDate(period, month, today)
+    if (!period.startsWith(target + '-')) throw new Error('check_manually')
+    checkTradingDate(period, period.slice(0, 7), today)
     if (seen.has(period)) throw new Error('check_manually')
     seen.add(period)
     const observations: Observation[] = []
@@ -50,6 +54,20 @@ export function parseTreasury(month: string, family: Family, csv: string, captur
     })
   }
   return releases.sort((a, b) => a.period.localeCompare(b.period))
+}
+
+export async function fetchTreasuryRange(from: string, to: string, request: typeof fetch = fetch): Promise<Release[]> {
+  const { start, end } = monthRange(from, to)
+  if (to > localDate(zone,new Date().toISOString()).slice(0,7)) throw new Error('not_due')
+  const year = from.slice(0,4)
+  const result: Release[] = []
+  for (const family of ['US-UST','US-TIPS'] as const) {
+    const url = 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/'
+      + year + '/all?type=' + feeds[family].type + '&field_tdr_date_value=' + year + '&page&_format=csv'
+    const csv = await downloadCsv(url, request)
+    result.push(...curve(year, family, csv, new Date().toISOString(), url).filter(r => r.period >= start && r.period <= end))
+  }
+  return result.sort((a,b) => a.period.localeCompare(b.period))
 }
 
 export async function fetchTreasury(month: string, request: typeof fetch = fetch): Promise<Release[]> {

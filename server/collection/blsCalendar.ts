@@ -22,7 +22,7 @@ export function checkEmbargo(date: string, period: string) {
 }
 
 export type BlsPlan = {
-  family: Family, period: string, date: string, zone: string, plannedAt: string | null,
+  family: Family, period: string, date: string, originalDate: string, zone: string, plannedAt: string | null,
   status: 'scheduled' | 'time_unconfirmed', source: string, timeSource: string | null,
 }
 
@@ -41,13 +41,25 @@ const calendars = [
   },
 ]
 
+// Separately transcribed from BLS annual calendars, checked 2026-12-28.
+// Each row lists NFP and CPI at 08:30 ET. In February 2026 both dates changed.
+// Adding an OMB year alone must never enable unattended retrieval.
+const confirmed: Record<number, [number, number][]> = {
+  2026: [[9,13], [11,13], [6,11], [3,10], [8,12], [5,10], [2,14], [7,12], [4,11], [2,14], [6,10], [4,10]],
+  2027: [[8,13], [5,11], [5,10], [2,13], [7,12], [4,10], [2,14], [6,11], [3,14], [8,14], [5,10], [3,10]],
+}
+
 export const blsCalendar: BlsPlan[] = calendars.flatMap(row =>
-  row['US-NFP'].flatMap((_, i) => (['US-NFP', 'US-CPI'] as const).map((family): BlsPlan => {
-    const date = new Date(Date.UTC(row.year, i, row[family][i])).toISOString().slice(0, 10)
+  row['US-NFP'].flatMap((_, i) => (['US-NFP', 'US-CPI'] as const).map((family, column): BlsPlan => {
+    const day = (n: number) => new Date(Date.UTC(row.year, i, n)).toISOString().slice(0, 10)
+    const originalDate = day(row[family][i])
+    const updated = confirmed[row.year]?.[i]?.[column]
+    const date = updated ? day(updated) : originalDate
     const period = new Date(Date.UTC(row.year, i - 1, 1)).toISOString().slice(0, 7)
-    // Only these times were verified in phase 1. Never export a date as midnight.
-    const timed = date === (family === 'US-NFP' ? '2027-01-08' : '2027-01-13')
-    return { family, period, date, zone, source: row.source, plannedAt: timed ? embargoAt(date) : null,
-      status: timed ? 'scheduled' : 'time_unconfirmed',
-      timeSource: timed ? 'https://www.bls.gov/schedule/2027/01_sched.htm' : null }
+    // Keep the January evidence URL already stored with vendor receipts.
+    const timeSource = row.year === 2027 && i === 0 ? 'https://www.bls.gov/schedule/2027/01_sched.htm'
+      : 'https://www.bls.gov/schedule/' + row.year + '/'
+    return { family, period, date, originalDate, zone, source: row.source,
+      plannedAt: updated ? embargoAt(date) : null, status: updated ? 'scheduled' : 'time_unconfirmed',
+      timeSource: updated ? timeSource : null }
   })))

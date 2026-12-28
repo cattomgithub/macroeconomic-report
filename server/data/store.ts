@@ -61,7 +61,7 @@ function definition(db: DatabaseSync, id: string, family: string, period: string
     .orderBy(desc(t.indicators.validFrom)).get()
   const aligned = row?.frequency === '周' ? period.length === 10 && new Date(period).getUTCDay() === (family === 'US-CLAIMS' ? 6 : 3)
     : row?.frequency === '随更新' ? family === 'US-GDPNOW' && period.includes('Q')
-    : period.length === 10 ? !!row && ['日','事件','操作日'].includes(row.frequency)
+    : period.length === 10 ? !!row && ['日','事件','操作日','会议'].includes(row.frequency)
     : row?.frequency === (period.includes('Q') ? '季' : '月')
   if (!row || row.family !== family || !aligned) {
     throw new Error('indicator_mismatch')
@@ -161,9 +161,9 @@ export function missingSince(db: DatabaseSync, id: string, period: string, known
 const r = t.releases
 const newest = [
   desc(sql`CASE WHEN ${r.family}='US-GDPNOW' THEN substr(${r.vintage}, 7, 10) END`),
-  // Japan publishes monthly bulletins in stages. A later download of the
+  // Japan publishes monthly and quarterly bulletins in stages. A later download of the
   // provisional file cannot supersede a detailed version already on hand.
-  desc(sql`CASE WHEN ${r.family} IN ('JP-TRADE', 'JP-WAGES', 'JP-TOKYO') THEN
+  desc(sql`CASE WHEN ${r.family} IN ('JP-TRADE', 'JP-WAGES', 'JP-TOKYO', 'JP-GDP') THEN
     CASE WHEN ${r.vintage} LIKE 'full%' THEN 3 WHEN ${r.vintage} LIKE 'second%' THEN 2 ELSE 1 END
     ELSE 0 END`),
   desc(sql`coalesce(${r.releasedAt}, ${r.plannedAt}, ${r.knownAt})`), desc(r.knownAt), desc(r.id)]
@@ -189,7 +189,7 @@ export function observationAt(db: DatabaseSync, indicatorId: string, period: str
     .orderBy(...newest)
     .get()
   if (!fact || missingSince(db, indicatorId, period, fact.release.knownAt, asOf)) return
-  if ((scope || ['US-GDP', 'JP-WAGES', 'JP-TOKYO', 'JP-TRADE'].includes(fact.release.family))
+  if ((scope || ['US-GDP', 'JP-WAGES', 'JP-TOKYO', 'JP-TRADE', 'JP-GDP', 'EA-RATES', 'EU-BONDS'].includes(fact.release.family))
     && latestEdition(db, fact.release.family, period, asOf)?.id !== fact.release.id) return
   return fact
 }

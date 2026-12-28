@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { blsSample, fetchNfp, parseNfp } from '../../server/collection/bls.ts'
+import { blsSample, checkNfpPdfText, fetchNfp, parseNfp } from '../../server/collection/bls.ts'
 import { blsCalendar } from '../../server/collection/blsCalendar.ts'
 import { fetchJecJobs, jecSample, parseJecJobs } from '../../server/collection/blsJec.ts'
 
@@ -63,12 +63,17 @@ it('截断、错期、修订不一致、重复表、缺少单位或总量冲突�
 
 it('官方年历仅在已有时刻证据时给出 UTC，跨年区分统计月与发布日期', () => {
   expect(blsCalendar).toHaveLength(48)
-  expect(blsCalendar.filter(r => r.plannedAt)).toMatchObject([
+  expect(blsCalendar.filter(r => r.plannedAt && r.timeSource)).toHaveLength(48)
+  expect(blsCalendar.filter(r => r.date !== r.originalDate)).toMatchObject([
+    { family: 'US-NFP', originalDate: '2026-02-06', date: '2026-02-11', period: '2026-01' },
+    { family: 'US-CPI', originalDate: '2026-02-11', date: '2026-02-13', period: '2026-01' },
+  ])
+  expect(blsCalendar.filter(r => r.period === '2026-12')).toMatchObject([
     { family: 'US-NFP', date: '2027-01-08', period: '2026-12', plannedAt: '2027-01-08T13:30:00.000Z' },
     { family: 'US-CPI', date: '2027-01-13', period: '2026-12', plannedAt: '2027-01-13T13:30:00.000Z' },
   ])
   expect(blsCalendar.find(r => r.family === 'US-CPI' && r.period === '2026-03')).toMatchObject({
-    date: '2026-04-10', plannedAt: null, status: 'time_unconfirmed', zone: 'America/New_York',
+    date: '2026-04-10', plannedAt: '2026-04-10T12:30:00.000Z', status: 'scheduled', zone: 'America/New_York',
   })
 })
 
@@ -103,4 +108,37 @@ it('JEC 月表按列和用途隔离，限定当期并交叉检查分项合计、
     expect(() => parseJecJobs(month, raw)).toThrow('check_manually')
   }
   await expect(fetchJecJobs(month, async () => new Response('blocked', { status: 403 }))).rejects.toThrow('http_403')
+})
+
+it('本地就业报告 PDF 只校验，摘要表月份、总量、修订和工时分组必须一致', () => {
+  const pdf = lead + `
+Summary table A. Household data, seasonally adjusted
+[Numbersinthousands]
+Changefrom:
+Oct. Aug. Sept. Oct.
+Category Sept.2026-
+2025 2026 2026 2026
+Oct.2026
+Participationrate.... 62.0 61.8 61.8 61.9 0.1
+Unemploymentrate.... 4.1 4.1 4.2 4.1 -0.1
+Summary table B. Establishment data, seasonally adjusted
+Oct. Aug. Sept. Oct.
+Category 2025 2026 2026p 2026p
+EMPLOYMENTBYSELECTEDINDUSTRY
+(Over-the-monthchange,inthousands)
+Totalnonfarm.... -140 186 60 165
+Totalprivate.... 13 142 78 159
+HOURSANDEARNINGS
+ALLEMPLOYEES
+Totalprivate
+Averageweeklyhours.... 34.2 34.4 34.4 34.4
+Averagehourlyearnings.... $36.85 $37.76 $37.86 $38.00`
+  expect(checkNfpPdfText(day, month, pdf)).toMatchObject({
+    observations: blsSample[0].observations, confirmsRelease: false,
+  })
+  for (const bad of [pdf.replace('186 60', '180 60'), pdf.replace('Sept.', 'Oct.'), pdf + pdf,
+    pdf.replace('Totalprivate....', 'Government....'), pdf.replace('ALLEMPLOYEES', 'PRODUCTION'),
+    pdf.replace('$38.00', '38.00'), pdf.replace('2026p', '2025p'), pdf.replace('4.1 -0.1', '4.1 -0.2')]) {
+    expect(() => checkNfpPdfText(day, month, bad)).toThrow('check_manually')
+  }
 })

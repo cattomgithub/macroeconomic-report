@@ -7,6 +7,9 @@ const points = (a: number, b: number) => a - b
 const bp = (a: number, b: number) => (a - b) * 100
 const ratio = (a: number, b: number) => a / b
 export const definitions: Record<string, Definition> = {
+  'ea.mro_dfr': { inputs: ['ea.mro', 'ea.dfr'], formula: '(同一决议 MRO − DFR) × 100', unit: '基点', apply: bp },
+  'it.de.10y': { inputs: ['it.bond.10y', 'de.bond.10y'], formula: '(意大利 10Y − 德国 10Y) × 100，跨源同日历史值，非同步报价', unit: '基点', apply: bp },
+  'fr.de.10y': { inputs: ['fr.bond.10y', 'de.bond.10y'], formula: '(法国 10Y − 德国 10Y) × 100', unit: '基点', apply: bp },
   'us.ust.10y_2y': { inputs: ['us.ust.10y', 'us.ust.2y'], formula: '(10Y − 2Y) × 100', unit: 'bp', apply: bp },
   'us.breakeven.10y': { inputs: ['us.ust.10y', 'us.tips.10y'], formula: '(10Y − TIPS 10Y) × 100', unit: 'bp', apply: bp },
   'us.jp.10y': { inputs: ['us.ust.10y', 'jp.jgb.10y'], formula: '(美国 10Y − 日本 10Y) × 100', unit: 'bp', apply: bp },
@@ -22,6 +25,7 @@ export const definitions: Record<string, Definition> = {
 type Fact = NonNullable<ReturnType<typeof observationAt>>
 type Result = {
   metric: string, period: string, formula: string, window: number, unit: string, value: number,
+  alignment?: { mode: 'same_trading_day', simultaneous: false, sources: string[], knownAt: string[] }
   inputs: { observationIds: number[], forecast?: { sourceId: string, series: string, capturedAt: string } },
   knownAt: string
 }
@@ -54,6 +58,10 @@ export function combine(metric: string, period: string, facts: (Fact | undefined
       return missing('basis_mismatch')
     }
   }
+  // Pair rates only within the same policy decision or the same daily bulletin.
+  if ((metric === 'ea.mro_dfr' || metric === 'fr.de.10y') && facts[0].release.id !== facts[1].release.id) {
+    return missing('edition_mismatch')
+  }
   // A trading date alone does not establish simultaneous commodity valuations.
   if (metric === 'metals.copper_gold' && (!facts[0].release.releasedAt
     || facts.some(f => f.release.timeBasis !== 'valuation' || f.release.releasedAt !== facts[0].release.releasedAt))) {
@@ -61,7 +69,13 @@ export function combine(metric: string, period: string, facts: (Fact | undefined
   }
   const [a, b, c] = facts.map(f => f.observation.value)
   if (def.apply === ratio && b === 0) return missing('zero_denominator')
-  return result(metric, period, def.formula, def.unit, def.apply(a, b, c), facts)
+  const calc = result(metric, period, def.formula, def.unit, def.apply(a, b, c), facts)
+  if (metric === 'it.de.10y' && calc.value !== null) {
+    const sources = facts.map(f => f.release.sourceId)
+    if (sources[0] !== 'banca-italia' || sources[1] !== 'riksbank') return missing('basis_mismatch')
+    calc.alignment = { mode: 'same_trading_day', simultaneous: false, sources, knownAt: facts.map(f => f.release.knownAt) }
+  }
+  return calc
 }
 
 function changeUnit(f: Fact) {

@@ -10,6 +10,7 @@ import { coverage, matrix, summarize } from './collection/coverage.ts'
 import { calculate } from './collection/derived.ts'
 import { recentQuality } from './collection/pipeline.ts'
 import { previewAt } from './collection/previews.ts'
+import { windowStatus } from './collection/releaseWindow.ts'
 import { evidenceAt } from './collection/evidence.ts'
 
 type Period = { period: string }
@@ -119,7 +120,8 @@ export function buildApi(path: string) {
         const preview = previewAt(db, family, period, asOf)
         const evidence = evidenceAt(db, family, period, asOf)
         if (!rows.length && !forecasts.length && !preview.receipts.length && !evidence.length) return reply.callNotFound()
-        return { dataset: mode, family, period, asOf, releases: rows, forecasts, ...preview, evidence }
+        return { dataset: mode, family, period, asOf, releases: rows, forecasts, ...preview, evidence,
+          verification: windowStatus(db, family, period, asOf) }
       } finally {
         db.exec('ROLLBACK')
       }

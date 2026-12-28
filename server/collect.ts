@@ -9,12 +9,14 @@ import { parseCpi } from './collection/cpi.ts'
 import { coverage, matrix, summarize } from './collection/coverage.ts'
 import { calculate } from './collection/derived.ts'
 import { collectBatch, recentQuality } from './collection/pipeline.ts'
-import { backfill, dailyPlan, runTasks, schedule, runSlot, blockedProviders, overnightCheck } from './collection/schedule.ts'
+import { backfill, dailyPlan, missedBls, runTasks, schedule, runSlot, blockedProviders, overnightCheck } from './collection/schedule.ts'
 import { captureSurvey, importPreview } from './collection/previews.ts'
 
+import { verifyWindow } from './collection/releaseWindow.ts'
 import { parseNfp } from './collection/bls.ts'
 import { blsCalendar } from './collection/blsCalendar.ts'
-import { jecSample, parseJecJobs } from './collection/blsJec.ts'
+import { pdfText } from './collection/pdfText.ts'
+import { jecSample, parseJecJobs, parseJecReport } from './collection/blsJec.ts'
 import { original, saveCrossCheck, syncNotices } from './collection/evidence.ts'
 import { sampleBatches } from './collection/samples.ts'
 import { validPeriod } from './data/store.ts'
@@ -36,7 +38,7 @@ export async function demo(db: DatabaseSync) {
 
 const usage = 'npm run collect -- demo [DB] | coverage | quality DB | derive DB METRIC PERIOD [AS_OF] [WINDOW] | '
   + 'backfill DB FEED FROM [TO] | cpi[-file] DB DATE PERIOD | nfp[-file] DB DATE PERIOD | once DB | watch DB | '
-  + 'calendar | notices DB | today DB overnight | jec-file DB PERIOD | '
+  + 'calendar | bls-pending DB | window DB FAMILY PERIOD | notices DB | today DB overnight | jec-file DB PERIOD | jec-pdf DB cpi|nfp PERIOD | '
   + 'snapshot DB FILE | survey DB FILE'
 
 async function main() {
@@ -56,9 +58,10 @@ async function main() {
       return print(action === 'snapshot' ? importPreview(db, data) : captureSurvey(db, data))
     } finally { db.close() }
   }
-  if (action === 'quality' || action === 'derive') {
+  if (action === 'quality' || action === 'derive' || action === 'bls-pending') {
     const db = openReader(file)
     try {
+      if (action === 'bls-pending' && !args.length) return print(missedBls(db, new Date()))
       if (action === 'quality' && !args.length) return print(recentQuality(db))
       if (action === 'derive' && args.length >= 2 && args.length <= 4) {
         const [metric, period, asOf = new Date().toISOString(), window] = args
@@ -67,18 +70,28 @@ async function main() {
       throw new Error(usage)
     } finally { db.close() }
   }
+  if (action === 'window' && args.length === 2) {
+    const db = openWriter(file)
+    try {
+      initializeCatalog(db)
+      return print(await verifyWindow(db, args[0], args[1]))
+    } finally { db.close() }
+  }
   const tasks = action === 'backfill' && (args.length === 2 || args.length === 3)
     ? backfill(args[0], args[1], args[2]) : action === 'once' && !args.length ? dailyPlan(new Date())
       : action === 'today' && args.length === 1 && args[0] === 'overnight' ? [overnightCheck()] : null
   const bls = /^(cpi|nfp)(-file)?$/.test(action) && args.length === 2
-  if (!tasks && !bls && !(action === 'jec-file' && args.length === 1)
+  const jecPdf = action === 'jec-pdf' && args.length === 2 && ['cpi','nfp'].includes(args[0])
+  if (!tasks && !bls && !jecPdf && !(action === 'jec-file' && args.length === 1)
     && !(['watch','notices'].includes(action) && args.length === 0)) throw new Error(usage)
   const db = openWriter(file)
   try {
     initializeCatalog(db)
     if (action === 'notices') return print(await syncNotices(db))
-    if (action === 'jec-file') {
-      const reference = parseJecJobs(args[0], readFileSync(0, 'utf8'))
+    if (action === 'jec-file' || jecPdf) {
+      const reference = jecPdf
+        ? parseJecReport(args[0] === 'cpi' ? 'US-CPI' : 'US-NFP', args[1], pdfText(readFileSync(0), 8))
+        : parseJecJobs(args[0], readFileSync(0, 'utf8'))
       return print({ inserted: saveCrossCheck(db, reference), confirmsRelease: false })
     }
     if (action === 'watch') {

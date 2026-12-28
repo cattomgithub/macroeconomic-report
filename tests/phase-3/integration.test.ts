@@ -24,7 +24,7 @@ async function sample() {
 
 it('重放、在线备份、隔离恢复保留派生版本与异常记录，回填不改写原报告', async () => {
   const { db, dir, file, baseline, get } = await sample()
-  expect(baseline.counts).toMatchObject({ collection_runs: 42, derived_values: 18, quality_issues: 0 })
+  expect(baseline.counts).toMatchObject({ collection_runs: 51, derived_values: 25, quality_issues: 0 })
   expect(await demo(db)).toEqual(baseline)
   const one = await get('/api/reports/EA-HICP-2026-03?version=1&asOf=2026-12-31T00:00:00Z')
   expect(one.json().report.parts[0].evidence[0].value).toBe(2.5)
@@ -51,7 +51,7 @@ it('矩阵可查，计算遵循截点及频率，缺输入返回原因且保留 
   const { get } = await sample()
   const coverage = (await get('/api/coverage')).json()
   expect(coverage.matrix).toHaveLength(24)
-  expect(coverage.totals.connected).toBe(93)
+  expect(coverage.totals.connected).toBe(109)
   const late = '&asOf=2026-12-31T00:00:00Z'
   const path = '/api/derived/us.ust.10y_2y?period=2026-04-10'
   expect((await get(path + '&asOf=2026-04-11T00:00:00Z')).json()).toMatchObject({ value: null, reason: 'missing_input' })

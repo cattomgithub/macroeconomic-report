@@ -3,7 +3,7 @@ Macroeconomic Report
 
 ## 第三阶段
 
-[P0 与 P1 最新验收记录](docs/phase-3/p0-p1.md)覆盖发布前预期、非农修订、四大经济体外贸、就业消费及中国政策利率。查看[逐项覆盖矩阵](docs/phase-3/coverage.md)或运行 `npm run collect -- coverage`。现有数据库先备份，再执行 `npm run db -- migrate 文件路径 live`，回放库用 `replay` 标记。
+[P0 与 P1 最新验收记录](docs/phase-3/p0-p1-update.md)覆盖发布前预期、JEC 旁证、非农分项、三家央行利率、欧洲主权利差、日本 GDP、中国累计社融和美国财政赤字。查看[逐项覆盖矩阵](docs/phase-3/coverage.md)或运行 `npm run collect -- coverage`。现有数据库先备份，再执行 `npm run db -- migrate 文件路径 live`，回放库用 `replay` 标记。
 
 [Idea.md](Idea.md) 用于核对指标清单。出刊时间、阅读顺序、页面设计和独立审阅流程以[已确认的规划](page://page_8bab8bf652c88191a006e4b777a1e313)为准。参见[覆盖矩阵](docs/phase-3/coverage.md)和[采集、回填与验收说明](docs/phase-3/README.md)。
 

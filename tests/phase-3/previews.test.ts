@@ -1,3 +1,5 @@
+import { cpiSample } from './cpi-sample.ts'
+import { verifyWindow } from '../../server/collection/releaseWindow.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -115,4 +117,68 @@ it('官方社交账号通知只提供线索，同一条消息不重复，不跟�
   expect(await syncNotices(db, request)).toMatchObject([{ inserted: false }])
   expect(request.mock.calls.every(([url]) => String(url).startsWith('https://public.api.bsky.app/'))).toBe(true)
   expect(db.prepare('SELECT count(*) n FROM releases').get()?.n).toBe(0)
+})
+
+it('只核当期非农通知，时窗外不取数，拒绝复跑且不能生成原稿或预期差', async () => {
+  const { db } = store('live')
+  vi.stubEnv('BLS_ARCHIVE_ACCESS', '')
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime('2027-01-08T13:29:59Z')
+  const did = 'did:plc:dzpnwlfj7kwi32oxkhxm4dbr'
+  const request = vi.fn<typeof fetch>(async () => Response.json({ feed: [{ post: {
+    author: { did, handle: 'usbls.bsky.social' }, uri: 'at://' + did + '/app.bsky.feed.post/3n4cyhc2zg22w',
+    indexedAt: '2027-01-08T13:33:00.000Z',
+    record: { $type: 'app.bsky.feed.post', createdAt: '2027-01-08T13:32:00.000Z', text: 'December payrolls',
+      facets: [{ features: [{ $type: 'app.bsky.richtext.facet#link', uri: 'https://www.bls.gov/news.release/empsit.nr0.htm' }] }] },
+  } }] }))
+  const run = () => verifyWindow(db, 'US-NFP', period, request)
+  try {
+    expect((await run()).status).toBe('not_due')
+    expect(request).not.toHaveBeenCalled()
+    vi.setSystemTime('2027-01-08T13:40:00Z')
+    expect(await run()).toMatchObject({ status: 'notice_only', actual: [], evidence: [{ confirmsRelease: false }],
+      verification: { state: 'no_original', firstSeenAt: null, indicators: [{ surprise: null }] } })
+    expect((await run()).status).toBe('already_attempted')
+    vi.setSystemTime('2027-01-08T14:00:00Z')
+    expect((await run()).status).toBe('missed_window')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(String(request.mock.calls[0][0])).toMatch(/^https:\/\/public\.api\.bsky\.app\//)
+  } finally { vi.unstubAllEnvs() }
+})
+
+it('CPI 时窗内仅查一次，失败时明确记录，不能将上期通知作为本期结果', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime('2027-01-13T13:40:00Z')
+  vi.stubEnv('BLS_ARCHIVE_ACCESS', '')
+  try {
+    const { db } = store('live')
+    const request = vi.fn<typeof fetch>(async () => new Response('private', { status: 429 }))
+    const run = () => verifyWindow(db, 'US-CPI', period, request)
+    expect((await run()).status).toBe('http_429')
+    expect((await run()).status).toBe('already_attempted')
+    expect(request).toHaveBeenCalledTimes(1)
+    await expect(verifyWindow(store().db, 'US-CPI', period, request)).rejects.toThrow('live_database_required')
+    await expect(verifyWindow(db, 'US-CPI', '2027-12', request)).rejects.toThrow('time_unconfirmed')
+  } finally { vi.unstubAllEnvs() }
+})
+
+it('恢复后只从定日原稿读取 CPI，四种口径中只有已核的发布前调查生成预期差', async () => {
+  const { db } = store('live')
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime('2026-04-10T12:00:00Z')
+  vi.stubEnv('BLS_ARCHIVE_ACCESS', 'restored')
+  try {
+    const indicatorId = 'us.cpi.mom'
+    const poll = { ...survey, indicatorId, period: '2026-03', basis: '季调环比',
+      surveyCutoff: '2026-04-09T16:00:00.000Z', publishedAt: '2026-04-10T10:00:00.000Z',
+      plannedAt: '2026-04-10T12:30:00.000Z', value: 0.8 }
+    captureSurvey(db, poll)
+    vi.setSystemTime('2026-04-10T12:40:00Z')
+    const request = vi.fn<typeof fetch>(async () => new Response(cpiSample))
+    const check = await verifyWindow(db, 'US-CPI', '2026-03', request)
+    expect(check.status).toBe('ok')
+    expect(request).toHaveBeenCalledExactlyOnceWith('https://www.bls.gov/news.release/archives/cpi_04102026.htm',
+      expect.objectContaining({ redirect: 'error' }))
+    expect(check.verification.discoveryLagMs).toBe(600000)
+    expect(check.verification.indicators.map(i => i.surprise?.value)).toEqual([0.1, undefined, undefined, undefined])
+    expect(db.prepare('SELECT metric, value FROM derived_values').all()).toMatchObject([{ metric: 'surprise.us.cpi.mom', value: 0.1 }])
+    expect(() => captureSurvey(db, poll)).toThrow()
+  } finally { vi.unstubAllEnvs() }
 })

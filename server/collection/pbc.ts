@@ -11,6 +11,8 @@ const published = new Map([
   ['2025-12', news + '2026011509294440745/index.html'],
   ['2026-01', news + '2026021314205610794/index.html'],
   ['2026-03', news + '2026041311133582598/index.html'],
+  ['2026-06', news + '2026071512340454869/index.html'],
+  ['2026-09', news + '2026101415422529740/index.html'],
   ['2026-11', news + '2026121415432414320/index.html'],
 ])
 const locators = {
@@ -98,7 +100,7 @@ function checkSeen(seen: string) {
   check(Number.isFinite(Date.parse(seen)) && new Date(seen).toISOString() === seen && Date.parse(seen) <= Date.now())
 }
 
-export function parsePbcReport(period: string, url: string, html: string, seen: string, loansOnly = false): Release[] {
+export function parsePbcArticle(period: string, url: string, html: string, seen: string) {
   validMonth(period)
   checkSeen(seen)
   const doc = htmlDocument(html)
@@ -114,6 +116,11 @@ export function parsePbcReport(period: string, url: string, html: string, seen: 
   const publishedAt = new Date(stamp.replace(' ', 'T') + '+08:00').toISOString()
   check(seen >= publishedAt)
   const lines = Array.from(article.querySelectorAll('p'), p => compact(p.textContent))
+  return { lines, publishedAt }
+}
+
+export function parsePbcReport(period: string, url: string, html: string, seen: string, loansOnly = false): Release[] {
+  const { lines, publishedAt } = parsePbcArticle(period, url, html, seen)
   const month = Number(period.slice(5))
   if (loansOnly) {
     const values = monthlyLoans(lines, month)
@@ -249,12 +256,18 @@ async function discoverReport(period: string, request: typeof fetch) {
   return null
 }
 
-async function readReport(period: string, request: typeof fetch, loansOnly: boolean) {
+export async function readPbcReport(period: string, request: typeof fetch) {
+  validMonth(period)
   const url = published.get(period) ?? await discoverReport(period, request)
-  if (!url) return []
+  if (!url) return null
   check(dated.test(url))
   const html = await read(url, request)
-  return html ? parsePbcReport(period, url, html, new Date().toISOString(), loansOnly) : []
+  return html ? { url, html, seen: new Date().toISOString() } : null
+}
+
+async function readReport(period: string, request: typeof fetch, loansOnly: boolean) {
+  const page = await readPbcReport(period, request)
+  return page ? parsePbcReport(period, page.url, page.html, page.seen, loansOnly) : []
 }
 
 async function readTable(family: SheetKind, period: string, request: typeof fetch, menus: Map<string, string>) {
@@ -294,7 +307,6 @@ function annualMenus(html: string, year: string) {
 }
 
 export async function fetchPbc(period: string, request: typeof fetch = fetch): Promise<Release[]> {
-  validMonth(period)
   const records = await readReport(period, request, false)
   const index = await read(statistics + 'index.html', request)
   const menus = annualMenus(index ?? '', period.slice(0, 4))
@@ -305,7 +317,6 @@ export async function fetchPbc(period: string, request: typeof fetch = fetch): P
 }
 
 export async function fetchPbcLoans(period: string, request: typeof fetch = fetch): Promise<Release[]> {
-  validMonth(period)
   return readReport(period, request, true)
 }
 

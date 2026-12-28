@@ -70,6 +70,7 @@ const usFiscal = group('美国', fiscal)
 const usTrade = group('美国', trade)
 const ism = licensed('ISM', '分项历史和定时使用权限待核')
 const bls = pending('BLS', '直连受阻，待核定日原稿和自动取数')
+const nfpNote = '2026 年 3 月 BLS 原版 PDF 摘要表 A、B 已核，归档直连受阻'
 const cpiNote = '定日原稿已核，直连受阻，支持导入已核文本'
 
 const usa: Row[] = [
@@ -90,24 +91,24 @@ const usa: Row[] = [
   usPrices(17, 'us.inflation.1y', '密歇根大学短期通胀预期', '月', '%', '未来一年，初值与终值', licensed('密歇根大学')),
   usPrices(17, 'us.inflation.5y', '密歇根大学长期通胀预期', '月', '%', '未来 5 至 10 年，初值与终值', licensed('密歇根大学')),
   usPrices(18, 'us.ppi.yoy', '最终需求 PPI', '月', '%', '未季调同比', bls),
-  usLabor(19, 'us.payrolls.private', '私人部门非农新增', '月', '人', '季调后较上月增减', bls),
+  sample(19, 'us.payrolls.private', nfpNote),
   sample(19, 'us.payrolls.change', '首发和前两月修订已核，直连受阻'),
-  usLabor(20, 'us.unemployment', '失业率', '月', '%', '季调，住户调查 U-3', bls),
-  usLabor(20, 'us.participation', '劳动参与率', '月', '%', '季调，16 岁及以上', bls),
-  usLabor(20, 'us.hourly_earnings', '平均时薪', '月', '美元/时', '季调，私人非农雇员', bls),
+  sample(20, 'us.unemployment', nfpNote),
+  sample(20, 'us.participation', nfpNote),
+  sample(20, 'us.hourly_earnings', nfpNote),
   ...['us.claims.initial', 'us.claims.continuing']
     .map(id => listed(21, id, verified('美国劳工部 ETA', '两种周末日期分别入库，保留前周修订', true), usLabor)),
   usLabor(22, 'us.jolts.openings', 'JOLTS 职位空缺', '月', '千人', '季调，月末空缺数', bls),
   listed(22, 'us.retail.control', verified('美国普查局', '项目按 MARTS 同版季调分项交叉加总后计算环比', true), usLabor),
-  usMoney(23, 'us.ffr.lower', '联邦基金目标区间下限', '会议', '%', '声明公布值，另记生效日', 'FOMC', 'S'),
-  usMoney(23, 'us.ffr.upper', '联邦基金目标区间上限', '会议', '%', '声明公布值，另记生效日', 'FOMC', 'S'),
+  ...['us.ffr.lower', 'us.ffr.upper'].map(id =>
+    listed(23, id, verified('FOMC', '声明和实施说明核对上下限，决议日与执行日分列', true), usMoney)),
   usMoney(23, 'us.sep.dots', '联邦基金利率点阵图', '季', '%', '逐预测年和长期利率分布', 'FOMC SEP'),
   usGrowth(14, 'us.sep.gdp', 'SEP 增长预测', '季', '%', '实际 GDP，四季度同比中值，按预测年度留版', 'FOMC SEP'),
   usPrices(14, 'us.sep.inflation', 'SEP 通胀预测', '季', '%', 'PCE，四季度同比中值，按预测年度留版', 'FOMC SEP'),
   listed(24, 'us.fed.assets', verified('美联储', 'H.4.1 表 5 周三时点余额，已换算为亿美元', true)),
   listed(24, 'us.tga', verified('美联储', 'H.4.1 表 5 续表，与总资产同日，不用周均值', true)),
   listed(24, 'us.onrrp', verified('纽约联储', '取隔夜逆回购中标额，排除其他期限和小额演习', true)),
-  usFiscal(25, 'us.budget.deficit', '联邦财政赤字', '月', '百万美元', '当月，财年累计另列，赤字为正', '美国财政部'),
+  listed(25, 'us.budget.deficit', verified('美国财政部 Fiscal Data', 'MTS 表 1，核对连续 12 个月及财年累计', true), usFiscal),
   usFiscal(25, 'us.treasury.issuance', '国债发行节奏', '季', '十亿美元', '再融资公告的预计净借款额', '美国财政部'),
   usFiscal(26, 'us.mortgage.30y', '30 年固定按揭利率', '周', '%', 'PMMS 周均利率', licensed('Freddie Mac')),
   usFiscal(26, 'us.housing.existing', '成屋销售', '月', '万套', '季调折年水平', licensed('NAR')),
@@ -154,7 +155,7 @@ const china: Row[] = [
     .map(id => listed(40, id, verified('国家统计局', '正文与同月价格表逐项核对', true), cnPrices)),
   calculation(cnPrices, 40, 'cn.ppi_cpi', 'PPI 与 CPI 剪刀差', '月',
     verified('国家统计局同月价格指数', '3 月原稿复算为 −0.5 个百分点')),
-  sample(44, 'cn.afre.ytd', '仅核一季度累计增量，未拆出月度值'),
+  listed(44, 'cn.afre.ytd', verified('中国人民银行', '2025 年全年和 2026 年前三个季末累计，独立于单月增量', true)),
   ...['cn.afre.stock', 'cn.afre.stock.yoy', 'cn.afre.monthly', 'cn.afre.government']
     .map(id => listed(44, id, verified('中国人民银行', '存量及同比取金融统计稿，月增量取分月表', true), cnFiscal)),
   cnFiscal(44, 'cn.afre.private', '私人部门融资', '月', '亿元', '按融资主体归类',
@@ -194,7 +195,6 @@ const eaMoney = group('欧元区', money)
 const eaFiscal = group('欧元区', fiscal)
 const eaTrade = group('欧元区', trade)
 const eurostat = verified('Eurostat', '已取现行序列，不能据此还原初值', true)
-const sovereign = pending('各国债务管理机构', '待对齐收盘时段、期限与交易日')
 
 const europe: Row[] = [
   ...[['ea', '欧元区'], ['de', '德国'], ['fr', '法国']].flatMap(([id, name]) => [
@@ -213,15 +213,18 @@ const europe: Row[] = [
   listed(60, 'ea.wages', verified('ECB INW', '含、剔除一次性支付分别核对，区别于前瞻工资跟踪值', true), eaLabor),
   ...['ea.unemployment', 'ea.retail', 'ea.confidence']
     .map(id => listed(61, id, verified('Eurostat', '校验 EA21、季调方式与单位', true), eaLabor)),
-  eaMoney(62, 'ea.dfr', '存款便利利率 DFR', '会议', '%', '欧央行政策利率，记录生效日', 'ECB', 'S'),
-  eaMoney(62, 'ea.mro', '主要再融资利率', '会议', '%', '与存款便利利率分列', 'ECB', 'S'),
-  eaMoney(62, 'ea.mro_dfr', '主要再融资与存款便利利差', '会议', '基点', '同一生效日 MRO 减 DFR',
-    pending('ECB 两项政策利率', '待核同期利率，不预设固定差值'), 'B'),
+  ...['ea.dfr', 'ea.mro'].map(id =>
+    listed(62, id, verified('ECB', '同一会议决议和生效日，维持不变时核对历史利率表', true), eaMoney)),
+  calculation(eaMoney, 62, 'ea.mro_dfr', '主要再融资与存款便利利差', '会议',
+    verified('ECB 两项政策利率', '同版同生效日复算，未预设固定差值'), 'B'),
   eaGrowth(56, 'ea.projection.gdp', '欧央行增长预测', '季', '%', '实际 GDP 年增长率，按预测年度留版', 'ECB'),
-  ...[['de', '德国'], ['it', '意大利'], ['fr', '法国']].map(([id, name]) =>
-    eaFiscal(63, id + '.bond.10y', name + '国债收益率', '日', '%', '10 年期名义收益率', sovereign, 'B')),
-  eaFiscal(63, 'it.de.10y', '意德 10 年利差', '日', '基点', '意大利减德国，同日同期限', sovereign),
-  eaFiscal(63, 'fr.de.10y', '法德 10 年利差', '日', '基点', '法国减德国，同日同期限', sovereign),
+  ...['de.bond.10y', 'fr.bond.10y'].map(id =>
+    listed(63, id, verified('Sveriges Riksbank', 'SWEA 第 100 组，同日名义利率，未提供精确估值时刻', true), eaFiscal)),
+  listed(63, 'it.bond.10y', verified('Banca d’Italia', 'BMK0200 每月发布上月交易日数据，无法核实精确估值时刻', true), eaFiscal),
+  calculation(eaFiscal, 63, 'it.de.10y', '意德 10 年利差', '日',
+    verified('Banca d’Italia、Sveriges Riksbank，项目计算', '同一交易日，取双方较晚可知时刻，仅供历史对照')),
+  calculation(eaFiscal, 63, 'fr.de.10y', '法德 10 年利差', '日',
+    verified('Sveriges Riksbank，项目计算', '同一交易日和同版输入，缺一侧停算')),
   ...[['ea', '欧元区'], ['de', '德国'], ['fr', '法国']].map(([id, name]) =>
     eaFiscal(64, id + '.budget.deficit', name + '财政赤字', '季', '占 GDP %', '一般政府净借款，注明赤字符号', 'Eurostat')),
   ...['ea.trade.exports', 'ea.trade.imports', 'ea.trade.balance']
@@ -241,12 +244,8 @@ const jpTrade = group('日本', trade)
 const boj = '日本银行'
 const esri = '日本内阁府 ESRI'
 const japan: Row[] = [
-  sample(74, 'jp.gdp.qoq', '一次和二次速报均核过，自动访问待核'),
-  sample(74, 'jp.gdp.annualized', '按两份原稿保留修订，未用环比反推'),
-  jpGrowth(74, 'jp.gdp.domestic', '内需贡献', '季', '百分点', '对实际 GDP 季调环比的贡献', esri),
-  jpGrowth(74, 'jp.gdp.external', '外需贡献', '季', '百分点', '净出口对实际 GDP 季调环比的贡献', esri),
-  jpGrowth(74, 'jp.gdp.consumption', '私人消费占比', '季', '%', '当季现价消费占名义 GDP 比例', esri),
-  jpGrowth(74, 'jp.gdp.investment', '企业设备投资占比', '季', '%', '当季现价占名义 GDP 比例', esri),
+  ...['qoq', 'annualized', 'domestic', 'external', 'consumption', 'investment'].map(field =>
+    listed(74, 'jp.gdp.' + field, verified(esri, '逐版核验一次、二次速报。实际贡献和现价原序列占比分列', true), jpGrowth)),
   jpGrowth(76, 'jp.tankan.manufacturing', '短观大型制造业', '季', '点', '业况判断 DI，当期与预测分列', boj),
   jpGrowth(76, 'jp.tankan.services', '短观大型非制造业', '季', '点', '业况判断 DI，当期与预测分列', boj),
   jpGrowth(76, 'jp.tankan.capex', '短观资本开支计划', '季', '%', '按财年、企业规模和调查轮次记录同比', boj),
@@ -258,7 +257,7 @@ const japan: Row[] = [
     .map(id => listed(79, id, verified('日本厚生劳动省', '月度初报及确报分版，5 人以上单位', true), jpLabor)),
   jpLabor(80, 'jp.shunto', '春斗谈判涨幅', '年内多轮', '%', '区分加薪总幅与基本工资及汇总轮次', '日本劳动组合总联合会'),
   listed(null, 'jp.spending', verified('日本总务省统计局', 'e-Stat 家计调查长期表 1-1，实际消费支出', true), jpLabor),
-  jpMoney(81, 'jp.policy_rate', '日银政策利率', '会议', '%', '无担保隔夜拆借目标利率', boj, 'S'),
+  listed(81, 'jp.policy_rate', verified(boj, '会议公布的无担保隔夜拆借利率目标附近水平', true), jpMoney),
   jpMoney(82, 'jp.bond_purchases', '日银国债购买', '月', '亿日元', '区分计划削减和实际买入面额', boj),
   jpMoney(82, 'jp.etf_sales', '日银 ETF 出售', '月', '亿日元', '区分出售计划与已实现处置，统一账面口径', boj),
   jpGrowth(75, 'jp.projection.gdp', '日银增长预测', '季', '%', '实际 GDP 财年增长率，按预测财年留版', boj),

@@ -1,3 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { vi } from 'vitest'
+import { openWriter } from '../../server/db.ts'
+import { initializeCatalog } from '../../server/collection/catalog.ts'
+import { verifyWindow } from '../../server/collection/releaseWindow.ts'
+import { importPreview } from '../../server/collection/previews.ts'
+import snapshot from '../../docs/phase-1/pmi-2026-12-observation.json' with { type: 'json' }
 import { expect, it } from 'vitest'
 import { fetchChinaActivity, fetchChinaCpi, fetchNbs, fetchPmi, nbsSample, parseNbs, type NbsFamily } from '../../server/collection/nbs.ts'
 import { nbsIndicators } from '../../server/collection/nbsCatalog.ts'
@@ -26,8 +35,8 @@ it('统计局六份历史样本严格区分页面时间和采集时间，新增�
   }
 })
 
-it('PMI 表 1 至 3 分开核对季调、列位、当期与上期，非制造业新订单不能混入', async () => {
-  const html = page('2026年11月中国采购经理指数运行情况', '2026/11/30 09:30',
+function pmiFixture() {
+  return page('2026年11月中国采购经理指数运行情况', '2026/11/30 09:30',
     '11月份，制造业采购经理指数（PMI）为49.4%。' +
     table('表1 中国制造业PMI及构成指数（经季节调整）', ['单位：%'], ['', 'PMI', ''],
       ['生产', '新订单', '原材料库存', '从业人员', '供应商配送时间'],
@@ -39,6 +48,10 @@ it('PMI 表 1 至 3 分开核对季调、列位、当期与上期，非制造业
     table('表3 中国非制造业主要分类指数（经季节调整）', ['单位：%'],
       ['', '商务活动', '新订单', '投入品价格', '销售价格', '从业人员', '业务活动预期'],
       ['2026年10月', '49.7', '', '', '', '', ''], ['2026年11月', '49.7', '45.7', '', '', '', '']))
+}
+
+it('PMI 表 1 至 3 分开核对季调、列位、当期与上期，非制造业新订单不能混入', async () => {
+  const html = pmiFixture()
   expect(await read(pmi, html)).toEqual([pmi])
   for (const bad of ['PMI）为49.4', '经季节调整', '2026年10月', '出厂价格', '49.7%', '46.3']) {
     await expect(read(pmi, html.replace(bad, ''))).rejects.toThrow('check_manually')
@@ -141,4 +154,33 @@ it('过期档案只重取官方原稿，不以本地数值填补 404，不重试
     expect(count).toBe(1)
   }
   await expect(fetchChinaCpi(cpi.period, async () => { throw Error('sensitive') })).rejects.toThrow('read_failed')
+})
+
+it('12 月 PMI 窗口共用同一份模拟原稿，三项比较、发现时差和入库一致，重跑不再联网', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'window-pmi-'))
+  const db = openWriter(join(dir, 'test.sqlite'))
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime('2026-12-31T01:40:00Z')
+  try {
+    initializeCatalog(db)
+    importPreview(db, snapshot)
+    const article = pmiFixture().replaceAll('11月', '12月').replaceAll('10月', '11月')
+      .replaceAll('2026/11/30', '2026/12/31')
+    const directory = '<a href="./202612/t20261231_1234567.html">2026年12月中国采购经理指数运行情况</a>'
+    const request = vi.fn<typeof fetch>(async url => response(String(url).endsWith('/zxfb/') ? directory : article))
+    const run = () => verifyWindow(db, 'CN-PMI', '2026-12', request)
+    const result = await run()
+    expect(result).toMatchObject({ status: 'ok', verification: { state: 'original', discoveryLagMs: 600000,
+      indicators: [{ consensus: 'no_verified_consensus', surprise: null }] },
+      pmi: { actual: 49.4, inDisagreementRange: true, differences: {
+        wind: { points: -0.05 }, calendar: { points: -0.1 }, macro: { points: 0.1 },
+      } } })
+    expect(result.comparisons).toHaveLength(3)
+    expect((await run()).status).toBe('already_attempted')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(db.prepare('SELECT count(*) n FROM observations').get()?.n).toBe(5)
+  } finally {
+    vi.useRealTimers()
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { initializeCatalog } from '../../server/collection/catalog.ts'
-import { blockedProviders, dailyPlan, runSlot, runTasks, schedule, type Task } from '../../server/collection/schedule.ts'
+import { blockedProviders, dailyPlan, missedBls, runSlot, runTasks, schedule, type Task } from '../../server/collection/schedule.ts'
 import { openWriter } from '../../server/db.ts'
 import { observationAt } from '../../server/data/store.ts'
 
@@ -157,8 +157,10 @@ it('已核时刻的美国非农和 CPI 从解禁起进入 48 小时窗口，无�
     expect(tasksAt(at + 48 * 3600_000 - 1, feed)).toEqual(period)
     expect(tasksAt(at + 48 * 3600_000, feed)).toEqual([])
   }
-  expect(tasksAt('2026-04-10T13:00:00Z', 'cpi')).toEqual([])
-  expect(tasksAt('2026-04-03T13:00:00Z', 'nfp')).toEqual([])
+  expect(tasksAt('2026-04-10T13:00:00Z', 'cpi')).toEqual([{ feed: 'cpi', target: '2026-03' }])
+  expect(tasksAt('2026-02-06T13:30:00Z', 'nfp')).toEqual([])
+  expect(tasksAt('2026-02-11T13:30:00Z', 'nfp')).toEqual([{ feed: 'nfp', target: '2026-01' }])
+  expect(tasksAt('2026-04-03T13:00:00Z', 'nfp')).toEqual([{ feed: 'nfp', target: '2026-03' }])
 })
 
 it('即使手工传递任务，也不能在美国解禁前或仅有日期时请求原稿', async () => {
@@ -167,7 +169,7 @@ it('即使手工传递任务，也不能在美国解禁前或仅有日期时请�
   const request = vi.fn<typeof fetch>(async () => new Response('', { status: 404 }))
   vi.setSystemTime('2027-01-08T13:29:59.999Z')
   const nfp: Task = { feed: 'nfp', target: '2026-12' }
-  expect(await runTasks(db, [nfp, { feed: 'cpi', target: '2026-03' }], slot('manual'), request)).toMatchObject([
+  expect(await runTasks(db, [nfp, { feed: 'cpi', target: '2027-12' }], slot('manual'), request)).toMatchObject([
     { status: 'pending', issues: [{ code: 'not_due' }] },
     { status: 'pending', issues: [{ code: 'time_unconfirmed' }] },
   ])
@@ -194,4 +196,44 @@ it('2026 年 12 月 PMI 有明确的 09:30 计划，提前一毫秒不查，到�
   expect(tasksAt('2026-12-28T08:35:00Z', 'pmi')).toEqual([])
   expect(tasksAt('2026-12-31T01:29:59.999Z', 'pmi')).toEqual([])
   expect(tasksAt('2026-12-31T01:30:00Z', 'pmi')).toEqual([{ feed: 'pmi', target: '2026-12' }])
+})
+
+it('三家央行按决议月读取，季度、跨年和意债按月发布的检查窗口分开', () => {
+  const periods = (date: string, feed: string) => tasksAt(date + 'T01:40:00Z', feed).map(r => r.target)
+  expect(periods('2027-01-01', 'fed-rates')).toEqual(['2026-12'])
+  expect(periods('2027-01-02', 'ecb-rates')).toEqual(['2026-12', '2027-01'])
+  expect(periods('2027-01-03', 'boj-rates')).toEqual(['2027-01'])
+  expect(periods('2027-01-15', 'cn-afre-ytd')).toEqual(['2026-Q4'])
+  expect(periods('2027-02-15', 'cn-afre-ytd')).toEqual([])
+  expect(periods('2027-02-15', 'jp-gdp')).toEqual(['2026-Q4'])
+  expect(periods('2027-03-09', 'jp-gdp')).toEqual(['2026-Q4'])
+  expect(periods('2027-01-20', 'it-bonds')).toEqual(['2026-12'])
+  expect(periods('2027-01-16', 'it-bonds')).toEqual([])
+  expect(periods('2027-01-12', 'us-budget')).toEqual(['2026-12'])
+})
+
+it('恢复后按已核时刻及当日通知补取遗漏，忽略 JEC、错日和通知中的其他网址', async () => {
+  const { db } = database()
+  const add = (kind: string, period: string, date: string) => db.prepare(
+    "INSERT INTO release_evidence (family,period,kind,source,observed_at,details) VALUES ('US-CPI',?,?,?,?,?)"
+  ).run(period, kind, 'https://example.invalid/' + date, date + 'T13:35:00.000Z', JSON.stringify({ noticeDateET: date }))
+  add('cross_check', '2026-09', '2026-10-14')
+  add('notice', '2026-10', '2026-11-09')
+  add('notice', '2026-11', '2026-12-10')
+  expect(missedBls(db, new Date('2026-12-12T13:29:59Z'))).toEqual([])
+  expect(missedBls(db, new Date('2026-12-12T13:30:00Z'))).toEqual([{ feed: 'cpi', target: '2026-11' }])
+  const request = vi.fn<typeof fetch>(async () => new Response('denied', { status: 403 }))
+  vi.stubGlobal('fetch', request)
+  for (const [day, mode] of [['27', ''], ['28', 'restored']]) {
+    vi.stubEnv('BLS_ARCHIVE_ACCESS', mode)
+    vi.setSystemTime('2026-12-' + day + 'T15:39:59Z')
+    const timer = schedule(db, vi.fn())
+    try {
+      await vi.advanceTimersByTimeAsync(1000)
+    } finally { await timer.stop() }
+    if (!mode) expect(request).not.toHaveBeenCalled()
+  }
+  expect(request).toHaveBeenCalledExactlyOnceWith('https://www.bls.gov/news.release/archives/cpi_12102026.htm',
+    expect.objectContaining({ redirect: 'error' }))
+  expect(blockedProviders(db, slot('scheduled'))).toContain('bls')
 })

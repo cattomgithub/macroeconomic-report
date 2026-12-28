@@ -52,9 +52,13 @@ function one(rows: string[][], name: string) {
   return matches[0]
 }
 
-function extras(doc: Document, period: string, payrolls: number[]): Observation[] {
+const householdTitle = 'Summary table A. Household data, seasonally adjusted'
+const establishmentTitle = 'Summary table B. Establishment data, seasonally adjusted'
+const industryTitle = 'EMPLOYMENT BY SELECTED INDUSTRY (Over-the-month change, in thousands)'
+const earningsTitle = 'HOURS AND EARNINGS ALL EMPLOYEES'
+
+function extras(household: string[][], establishment: string[][], period: string, payrolls: number[]): Observation[] {
   const observations: Observation[] = []
-  const household = summary(doc, 'Summary table A. Household data, seasonally adjusted', period)
   for (const [name, indicatorId] of [['Unemployment rate', 'us.unemployment'], ['Participation rate', 'us.participation']]) {
     const r = one(household, name)
     if (!r || r[4] === '-') continue
@@ -67,8 +71,7 @@ function extras(doc: Document, period: string, payrolls: number[]): Observation[
     observations.push({ indicatorId, period, value: +r[4], previous, before: null })
   }
 
-  const establishment = summary(doc, 'Summary table B. Establishment data, seasonally adjusted', period)
-  const section = establishment.findIndex(r => r[0] === 'EMPLOYMENT BY SELECTED INDUSTRY (Over-the-month change, in thousands)')
+  const section = establishment.findIndex(r => r[0] === industryTitle)
   if (section !== -1) {
     const total = establishment[section + 1]
     const priv = establishment[section + 2]
@@ -80,7 +83,7 @@ function extras(doc: Document, period: string, payrolls: number[]): Observation[
         previous: priv[3] === '-' ? null : +priv[3] * 1000, before: null })
     }
   }
-  const earnings = establishment.findIndex(r => r[0] === 'HOURS AND EARNINGS ALL EMPLOYEES')
+  const earnings = establishment.findIndex(r => r[0] === earningsTitle)
   if (earnings !== -1 && establishment[earnings + 1]?.[0] === 'Total private') {
     const wage = one(establishment.slice(earnings + 2, earnings + 4), 'Average hourly earnings')
     if (wage && wage[4] !== '-') {
@@ -104,7 +107,7 @@ function jobs(date: string, period: string, raw: string, supplied: boolean): Rel
   const parsed = parseRelease('US-NFP', date, period, normalized)
   check('payrollChange' in parsed && parsed.revisions.length === 2)
   const [earlier, prior] = parsed.revisions
-  const extra = extras(doc, period, [earlier.after, prior.after, parsed.payrollChange])
+  const extra = extras(summary(doc, householdTitle, period), summary(doc, establishmentTitle, period), period, [earlier.after, prior.after, parsed.payrollChange])
   const indicatorId = 'us.payrolls.change'
   const seen = new Date().toISOString()
   return {
@@ -122,6 +125,48 @@ function jobs(date: string, period: string, raw: string, supplied: boolean): Rel
 
 export function parseNfp(date: string, period: string, raw: string): Release {
   return jobs(date, period, raw, true)
+}
+
+// pdfplumber concatenates some labels. Preserve line and column boundaries,
+// and check the two year/month headers before reusing the HTML cell checks.
+// This is an offline comparison only. It returns no ingestible Release.
+export function checkNfpPdfText(date: string, period: string, text: string) {
+  const primary = parseNfp(date, period, text)
+  const lines = text.replace(/[−–—]/g, '-').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const compact = (s: string) => s.replace(/\s+/g, '')
+  const markers = lines.map(compact)
+  function section(title: string) {
+    const i = markers.indexOf(compact(title))
+    check(i >= 0 && markers.lastIndexOf(compact(title)) === i)
+    return i
+  }
+  const a = section(householdTitle), b = section(establishmentTitle)
+  const industry = section('EMPLOYMENT BY SELECTED INDUSTRY')
+  const earnings = section('HOURS AND EARNINGS')
+  check(a < b && b < industry && industry < earnings && markers[industry + 1] === '(Over-the-monthchange,inthousands)'
+    && markers[earnings + 1] === 'ALLEMPLOYEES' && markers[earnings + 2] === 'Totalprivate')
+  const dates = [12, 2, 1, 0].map(back => new Date(Date.UTC(+period.slice(0, 4), +period.slice(5) - 1 - back, 1)))
+  const years = dates.map(d => d.getUTCFullYear()).join('')
+  const months = dates.map(d => d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }) + '.')
+  const previous = months[2] + dates[2].getUTCFullYear(), current = months[3] + dates[3].getUTCFullYear()
+  const header = (start: number, end: number) => markers.slice(start, end).join('').replaceAll('Sept.', 'Sep.')
+  check(header(a + 1, a + 7) === '[Numbersinthousands]Changefrom:' + months.join('') + 'Category' + previous + '-' + years + current)
+  check(header(b + 1, industry) === months.join('') + 'Category' + years.slice(0, 12) + 'p' + years.slice(12) + 'p')
+  function cells(start: number, end: number, name: string) {
+    const rows = lines.slice(start, end).map(line => line.split(/\.{3,}/)).filter(
+      row => row.length === 2 && compact(row[0]) === compact(name))
+    check(rows.length === 1)
+    return [name, ...rows[0][1].trim().split(/\s+/)]
+  }
+  const demography = ['Participation rate', 'Unemployment rate'].map(name => cells(a + 7, b, name))
+  const business = [[industryTitle], cells(industry + 2, industry + 3, 'Total nonfarm'),
+    cells(industry + 3, industry + 4, 'Total private'), [earningsTitle], ['Total private'],
+    cells(earnings + 3, earnings + 5, 'Average hourly earnings')]
+  const [now, earlier, prior] = primary.observations
+  const other = extras(demography, business, period, [earlier.value, prior.value, now.value])
+  check(other.length === 4)
+  return { period, date, releaseId: primary.locator.split('，')[0], confirmsRelease: false,
+    observations: [now, earlier, prior, ...other] }
 }
 
 export async function fetchNfp(date: string, period: string, request: typeof fetch = fetch): Promise<Release> {

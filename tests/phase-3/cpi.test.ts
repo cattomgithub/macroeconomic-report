@@ -15,7 +15,7 @@ it('同一原稿生成四项，并按导入时间记录可知截点，表 A 未�
     family: 'US-CPI', sourceId: 'bls', vintage: 'release', period,
     url: 'https://www.bls.gov/news.release/archives/cpi_04102026.htm',
     locator: expect.stringMatching(/USDL-26-0599.*提供的原稿文本/),
-    releasedAt: '2026-04-10T12:30:00.000Z', firstSeenAt: now, knownAt: now, plannedAt: null,
+    releasedAt: '2026-04-10T12:30:00.000Z', firstSeenAt: now, knownAt: now, plannedAt: '2026-04-10T12:30:00.000Z',
     timeBasis: 'embargo', zone: 'America/New_York',
   })
   expect(release.observations).toEqual([

@@ -2,7 +2,13 @@ import type { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Cron } from 'croner'
 import { dataset } from '../db.ts'
-import { validPeriod } from '../data/store.ts'
+import { instant, validPeriod } from '../data/store.ts'
+import { fetchUsBudget } from './usBudget.ts'
+import { fetchItalyBonds } from './euBondsItaly.ts'
+import { fetchEuBonds } from './euBonds.ts'
+import { fetchFedRates, fetchEcbRates, fetchBojRates } from './policyRates.ts'
+import { fetchAfreYtd } from './afreYtd.ts'
+import { fetchJpGdp } from './jpGdp.ts'
 import { fetchEcb } from './ecb.ts'
 import { fetchEuWages } from './euWages.ts'
 import { fetchEurostat, type EuroFeed } from './eurostat.ts'
@@ -28,6 +34,8 @@ import { collectBatch } from './pipeline.ts'
 
 const euro = (feed: EuroFeed) => (target: string, request: typeof fetch) => fetchEurostat(target, request, feed)
 const readers = {
+  'fed-rates': fetchFedRates, 'ecb-rates': fetchEcbRates, 'boj-rates': fetchBojRates,
+  'us-budget': fetchUsBudget, 'eu-bonds': fetchEuBonds, 'it-bonds': fetchItalyBonds, 'cn-afre-ytd': fetchAfreYtd, 'jp-gdp': fetchJpGdp,
   treasury: fetchTreasury, ecb: fetchEcb, jgb: fetchJgb, fed: fetchFed, rrp: fetchRrp,
   hicp: euro('hicp'), gdp: euro('gdp'), 'eu-prices': euro('eu-prices'), 'eu-confidence': euro('eu-confidence'),
   'eu-retail': euro('eu-retail'), 'eu-unemployment': euro('eu-unemployment'), 'de-output': euro('de-output'),
@@ -75,10 +83,20 @@ export function dailyPlan(now: Date) {
   const quarter = month.slice(0, 4) + '-Q' + Math.ceil(Number(month.slice(5)) / 3)
   const tasks: Task[] = []
   const add = (feed: PublicFeed, target: string) => { tasks.push({ feed, target }) }
-  for (const feed of ['treasury', 'ecb', 'jgb', 'rrp'] as const) {
+  for (const feed of ['treasury', 'ecb', 'jgb', 'rrp', 'eu-bonds'] as const) {
     if (day <= 5) add(feed, previous)
     if (day > 1) add(feed, month)
   }
+  // Decision dates are local to the central bank. Early Beijing mornings
+  // can still be the previous month in New York.
+  for (const feed of ['fed-rates', 'ecb-rates', 'boj-rates'] as const) {
+    if (day <= 2) add(feed, previous)
+    if (day > 1 || feed !== 'fed-rates') add(feed, month)
+  }
+  if ([15, 20, 25].includes(day)) add('it-bonds', previous)
+  const monthInQuarter = (+month.slice(5) - 1) % 3
+  if (monthInQuarter === 0 && day >= 8 && day <= 23) add('cn-afre-ytd', shift(quarter, -1))
+  if ((monthInQuarter === 1 && day >= 10) || (monthInQuarter === 2 && day <= 20)) add('jp-gdp', shift(quarter, -1))
   if (new Date(today).getUTCDay() === 5) {
     if (day <= 7) { add('fed', previous); add('claims', previous) }
     if (day >= 3) add('fed', month)
@@ -112,6 +130,7 @@ export function dailyPlan(now: Date) {
   if (+month.slice(5) % 3 === 1 && day >= 14 && day <= 28) add('cn-gdp', shift(quarter, -1))
   if (day >= 20) add('jp-tokyo', month)
   if (day < 10 || day >= 20) add('jp-tokyo', previous)
+  if (day >= 10 && day <= 22) add('us-budget', previous)
   if (day >= 13) add('us-retail', previous)
   add('gdpnow', quarter)
   if (+month.slice(5) % 3 === 1) add('gdpnow', shift(quarter, -1))
@@ -131,6 +150,26 @@ export function dailyPlan(now: Date) {
     }
   }
   return tasks
+}
+
+// Past the normal 48-hour window, recover only a dated, independently
+// observed BLS notice. Never request a URL obtained from the notice itself.
+// Limit automatic catch-up to one missing release per day after restoration.
+export function missedBls(db: DatabaseSync, now: Date): Task[] {
+  const cutoff = instant(now.toISOString())
+  const notices = db.prepare(`SELECT family, period, json_extract(details, '$.noticeDateET') AS date
+    FROM release_evidence e WHERE kind='notice' AND observed_at<=? AND NOT EXISTS (
+      SELECT 1 FROM releases r WHERE r.family=e.family AND r.period=e.period AND r.source_id='bls'
+      AND r.known_at<=? AND (r.vintage='initial' OR r.vintage='release'))
+    ORDER BY period DESC, observed_at DESC`).all(cutoff, cutoff)
+  const missing = new Map<string, Task>()
+  for (const { family, period, date } of notices) {
+    const plan = blsCalendar.find(p => p.family === family && p.period === period && p.date === date)
+    if (!plan?.plannedAt || now.getTime() - Date.parse(plan.plannedAt) < 48 * 3600_000) continue
+    const feed = plan.family === 'US-CPI' ? 'cpi' : 'nfp'
+    missing.set(feed + plan.period, { feed, target: plan.period })
+  }
+  return [...missing.values()]
 }
 
 export function overnightCheck(now = new Date()): Task {
@@ -179,7 +218,7 @@ export async function runTasks(db: DatabaseSync, tasks: Task[], slot: string, re
     }
     const result = await collectBatch(db, feed, target, requiredDay ? slot + ':day' : slot, async () => {
       if (outcomes.length && request === fetch) await delay(1000)
-      const sharedFile = ['jgb', 'stat-jp', 'gdpnow', 'pbc', 'nbs', 'jp-trade'].includes(provider)
+      const sharedFile = ['jgb', 'stat-jp', 'gdpnow', 'pbc', 'banca-italia', 'nbs', 'jp-trade', 'jp-gdp'].includes(provider)
       const rows = await readers[feed](target, sharedFile ? cached : request)
       // A historical backfill may use the last observation in the month.
       // A current-day check must never report a previous operation as today's result.
@@ -193,14 +232,18 @@ export async function runTasks(db: DatabaseSync, tasks: Task[], slot: string, re
 }
 
 export const schedules = [
-  { time: '35 5 * * *', feeds: ['treasury', 'ecb', 'rrp', 'gdpnow'] },
+  { time: '10 3 * * *', feeds: ['fed-rates'] },
+  { time: '30 13 * * *', feeds: ['boj-rates'] },
+  { time: '30 22 * * *', feeds: ['ecb-rates'] },
+  { time: '30 17 * * *', feeds: ['eu-bonds', 'it-bonds'] },
+  { time: '35 5 * * *', feeds: ['treasury', 'ecb', 'rrp', 'gdpnow', 'us-budget'] },
   { time: '55 5 * * 5', feeds: ['fed', 'claims'] },
   { time: '0 9 * * *', feeds: ['jgb'] },
   { time: '35 9,11,16 * * *', feeds: ['pmi'] },
   { time: '40 9 * * *', feeds: ['lpr', 'overnight'] },
   { time: '20 10 * * *', feeds: ['cn-cpi', 'cn-ppi', 'cn-activity', 'cn-housing', 'cn-gdp', 'cn-trade'] },
-  { time: '15 18 * * *', feeds: ['pbc', 'cn-loans', 'rrr'] },
-  { time: '45 9 * * *', feeds: ['jp-cpi', 'jp-tokyo', 'jp-trade', 'jp-wages', 'jp-spending'] },
+  { time: '15 18 * * *', feeds: ['pbc', 'cn-loans', 'cn-afre-ytd', 'rrr'] },
+  { time: '45 9 * * *', feeds: ['jp-gdp', 'jp-cpi', 'jp-tokyo', 'jp-trade', 'jp-wages', 'jp-spending'] },
   { time: '30 19 * * *', feeds: [...monthlyEuro, 'gdp', 'ea-wages'] },
   { time: '45 21 * * *', feeds: ['us-gdp', 'pce', 'us-trade', 'us-retail'] },
   { time: '40 20,21,23 * * *', feeds: ['nfp', 'cpi'] },
@@ -212,6 +255,10 @@ export function schedule(db: DatabaseSync, emit: (message: unknown) => void) {
   const timers = schedules.map(({ time, feeds }) => new Cron(time, { timezone, protect: true }, async () => {
     const now = new Date()
     const tasks = dailyPlan(now).filter(t => feeds.includes(t.feed))
+    if (feeds.includes('nfp') && localTime.format(now).startsWith('23:') &&
+        process.env.BLS_ARCHIVE_ACCESS === 'restored' && !tasks.length) {
+      tasks.push(...missedBls(db, now).slice(0, 1))
+    }
     const pending = runTasks(db, tasks, runSlot(now, 'scheduled'))
       .then(emit).catch(() => emit({ error: 'scheduled_collection_failed' }))
     active.add(pending)

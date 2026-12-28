@@ -44,7 +44,7 @@ export function renderCoverage() {
     '## 如何核对',
     '原稿行号对应 Idea.md。补充项来自实施计划或为补齐六个维度、汇率换算及权益观察而选定。频率指观测或发布频率，监测级别为候选默认值。欧元区 HICP 的 S 级对应初值。正式触发还要按事件和版本判定。未接入项列的是计划口径及候选来源，需在接入前核对地区、单位、季调、版本、时区及授权。',
     '指标范围按仓库的 [Idea.md](../../Idea.md) 核对。出刊节奏、研究与阅读顺序、首页和详情设计以[已确认的规划页](page://page_8bab8bf652c88191a006e4b777a1e313)为准。阅读从市场定价开始，接着看领先指标，再对照硬数据。同一口径并列公布值、发布前预期和含修订的前值。待发布项应保留缺口和下次发布日期，不能填零或沿用旧值。预期差、滚动分位与趋势按指标查询，不重复计数。',
-    '可查[第二阶段字典](../phase-2/dictionary.md)、[新增指标](../../server/collection/catalog.ts)、[美国 CPI](cpi.md)、[美国财政部日度数据](treasury.md)、[Eurostat](eurostat.md)、[欧洲央行](ecb.md)、[日本财务省日债采集器](../../server/collection/jgb.ts)、[美国 BEA](bea.md)、[初请和续请](claims.md)、[零售](retail.md)、[美国就业](bls.md)、[国家统计局](nbs.md)、[人民银行](pbc.md)、[日本物价与工资](japan.md)和[派生公式](../../server/collection/derived.ts)。欧洲数据由项目摘编，Eurostat 不对译文或处理结果负责。国家统计局数据引自国家统计局网站 www.stats.gov.cn。日本 GDP 资料由项目摘编自内阁府。',
+    '本轮新增[三家央行政策利率](policyRates.md)、[德法意国债](euBonds.md)、[美国财政赤字](usBudget.md)、[中国累计社融](afreYtd.md)和[日本 GDP](jpGdp.md)。可查[第二阶段字典](../phase-2/dictionary.md)、[新增指标](../../server/collection/catalog.ts)、[美国 CPI](cpi.md)、[美国财政部日度数据](treasury.md)、[Eurostat](eurostat.md)、[欧洲央行](ecb.md)、[日本财务省日债采集器](../../server/collection/jgb.ts)、[美国 BEA](bea.md)、[初请和续请](claims.md)、[零售](retail.md)、[美国就业](bls.md)、[国家统计局](nbs.md)、[人民银行](pbc.md)、[日本物价与工资](japan.md)和[派生公式](../../server/collection/derived.ts)。欧洲数据由项目摘编，Eurostat 不对译文或处理结果负责。国家统计局数据引自国家统计局网站 www.stats.gov.cn。日本 GDP 资料由项目摘编自内阁府。',
     '在仓库根目录运行 `node scripts/phase-3/coverage.ts` 可从[覆盖清单](../../server/collection/coverage.ts)重新生成本文。用 `node_modules/.bin/vitest run tests/phase-3/coverage.test.ts` 复核统计、来源和文档一致性。',
   ]
   for (const region of regions) {

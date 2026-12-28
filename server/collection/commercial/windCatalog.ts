@@ -60,7 +60,6 @@ export const gold: AdditionalSeries = {
   limitation: '来源未明示 IBA 的 LBMA Gold Price PM，须核对下午场日历。仅查候选同日样本。'
 }
 export const details = new Map([...supplemental, move, gold].map(s => [checkId(s), s]))
-export const goldIdentifiedAt = '2026-12-28T08:40:07.763Z'
 
 // The reference catalog and the vendor's instrument profile can narrow a
 // search without proving that a particular field equals the desired measure.

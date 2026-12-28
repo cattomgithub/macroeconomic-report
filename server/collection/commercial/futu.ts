@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { dailyLimit, knownState, marketToday, symbols, validQuery } from '../../../scripts/phase-3/futu.mjs'
+import { dailyLimit, knownState, marketToday, symbols, validQuery, validReceiptQuery } from '../../../scripts/phase-3/futu.mjs'
 import { instant, validPeriod } from '../../data/store.ts'
 import { outcomes, type Check, type Receipt, type Outcome } from './types.ts'
 
@@ -60,7 +60,14 @@ export function validFutuCheck(c: Check, kind: string, metrics: string[], receiv
 }
 
 export async function readFutu(args: string[], run: Run = remote): Promise<Receipt> {
-  const valid = validFutu(args), [host, kind, ...metrics] = args
+  if (!validFutu(args)) return { provider: 'futu', action: 'invalid', receivedAt: new Date().toISOString(),
+    outcome: 'invalid', calls: 0 }
+  return futuReceipt(args, run)
+}
+
+export async function futuReceipt(args: string[], run: Run): Promise<Receipt> {
+  const [host, kind, ...metrics] = args
+  const valid = host === 'cts4' && validReceiptQuery(kind, metrics)
   const action = valid ? (metrics.length === 1 ? kind + ':' + metrics[0] : kind) : 'invalid'
   // A transport timeout may have occurred after the remote call. Reserve one query in that case.
   const fail = (outcome: Outcome, calls = 1): Receipt => ({

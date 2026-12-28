@@ -10,7 +10,7 @@ import { calculate } from '../../server/collection/derived.ts'
 import { coverage, summarize } from '../../server/collection/coverage.ts'
 import { archiveBatch } from '../../server/collection/commercial/archive.ts'
 import { marketChecks, marketDay, validReviewRange } from '../../server/collection/commercial/review.ts'
-import { readWind, validWind } from '../../server/collection/commercial/wind.ts'
+import { windReceipt, validWindAction } from '../../server/collection/commercial/wind.ts'
 import { details } from '../../server/collection/commercial/windCatalog.ts'
 import { collectCommercial } from '../../server/collection/commercial/run.ts'
 
@@ -56,7 +56,7 @@ it('按固定分组一次查询，不请求币种或频率转换，保留真实�
   for (const [group,selected] of [['credit',metrics.slice(0,1)],['shipping',metrics.slice(1,4)],
     ['commodities',metrics.slice(4)],['supplement',metrics]] as const) {
     const invoke = run({metrics:[...selected].reverse()})
-    const receipt = await readWind(['edb',start,end,group],invoke)
+    const receipt = await windReceipt(['edb',start,end,group],invoke)
     expect(invoke).toHaveBeenCalledExactlyOnceWith(['scripts/cli.mjs','call','economic_get_indicator_series',
       JSON.stringify({metricCodes:selected.map(s=>s.meta.code),startDate:start,endDate:end})])
     expect(receipt.outcome).toBe('ok')
@@ -71,8 +71,8 @@ it('按固定分组一次查询，不请求币种或频率转换，保留真实�
     expect(JSON.stringify(receipt)).not.toMatch(/45678|PRIVATE|value|body/)
   }
   for (const id of ['MOVE.GI','G1139859','constructor','__proto__','arbitrary']) {
-    expect(validWind(['edb',start,end,id])).toBe(false)
-    expect(validWind([...moveArgs,id])).toBe(false)
+    expect(validWindAction(['edb',start,end,id])).toBe(false)
+    expect(validWindAction([...moveArgs,id])).toBe(false)
   }
 })
 
@@ -87,7 +87,7 @@ it('WCI 标准箱、SCFI 综合基期、活跃合约、连续合约、计价单�
   for(const [i,patch] of corrupt) {
     const metrics = sample()
     Object.assign(metrics[i].meta,patch)
-    const res = await readWind(args,run({metrics}))
+    const res = await windReceipt(args,run({metrics}))
     expect(res.outcome).toBe('partial')
     expect(res.checks!.some(c=>c.symbol===metrics[i].meta.code)).toBe(false)
   }
@@ -97,19 +97,19 @@ it('能源结算可为零或负，空白、字符串、无穷大以及负铜价�
   const oil = sample()[5]
   oil.value[0] = -10
   oil.value[1] = 0
-  expect((await readWind(args,run({metrics:[oil]}))).checks?.[0].count).toBe(5)
+  expect((await windReceipt(args,run({metrics:[oil]}))).checks?.[0].count).toBe(5)
   for(const value of [null,'',false,'0',Infinity]) {
     const bad = {...oil,value:[value,...oil.value.slice(1)]}
-    expect((await readWind(args,run({metrics:[bad]}))).outcome).toBe('invalid')
+    expect((await windReceipt(args,run({metrics:[bad]}))).outcome).toBe('invalid')
   }
   const copper = sample()[6]
   copper.value[0] = -1
-  expect((await readWind(args,run({metrics:[copper]}))).outcome).toBe('invalid')
+  expect((await windReceipt(args,run({metrics:[copper]}))).outcome).toBe('invalid')
 })
 
 it('MOVE 只认回显的指定代码、名称及收盘字段，过滤前置日期，拒绝分页、错期及模糊结果', async () => {
   const invoke = run(move)
-  const result = await readWind(moveArgs,invoke)
+  const result = await windReceipt(moveArgs,invoke)
   expect(invoke).toHaveBeenCalledExactlyOnceWith(['scripts/cli.mjs','call','securities_get_trend',
     JSON.stringify({windCode:'MOVE.GI',startDate:start,endDate:end})])
   expect(result).toMatchObject({outcome:'ok',checks:[{metric:'candidate.vol.move',note:'move_unit_unverified',
@@ -118,18 +118,18 @@ it('MOVE 只认回显的指定代码、名称及收盘字段，过滤前置日�
   for (const patch of [{windCode:'MOVE.O'},{securityName:'MOVE 3M'},{windCode:undefined},{hasMore:true},
     {dates:['20250402','20250403','20250403']},{dates:['20250402','20250403','20250410']},
     {series:{'开盘价(元)':[1,2,3]}},{series:{'收盘价(元)':[1,2]}},{series:{'收盘价(元)':[1,null,3]}}]) {
-    expect((await readWind(moveArgs,run({...move,...patch}))).outcome).toBe('invalid')
+    expect((await windReceipt(moveArgs,run({...move,...patch}))).outcome).toBe('invalid')
   }
-  expect((await readWind(moveArgs,run({...move,dates:[],series:{'收盘价(元)':[]}}))).outcome).toBe('empty')
+  expect((await windReceipt(moveArgs,run({...move,dates:[],series:{'收盘价(元)':[]}}))).outcome).toBe('empty')
   const rejected = run({...move,code:'PERMISSION_DENIED'})
-  expect(await readWind(moveArgs,rejected)).toMatchObject({outcome:'permission',calls:1})
+  expect(await windReceipt(moveArgs,rejected)).toMatchObject({outcome:'permission',calls:1})
   expect(rejected).toHaveBeenCalledOnce()
 })
 
 it('仅两条境内指数按两位四舍五入，保留原值差异，边界差一分仍报冲突',async () => {
   const cn = ['edb',start,start,'cn']
   const local = () => ({id:1,value:100.01})
-  const check = async (value:number) => readWind(cn,run({metrics:[
+  const check = async (value:number) => windReceipt(cn,run({metrics:[
     ['M0020188','上证综合指数'],['M0020209','沪深300指数'],
   ].map(([code,name])=>({meta:{code,name,source:'上海证券交易所',unit:'点',freq:'日'},
     date:['20250403'],value:[value]}))}),local)
@@ -140,16 +140,16 @@ it('仅两条境内指数按两位四舍五入，保留原值差异，边界差�
   expect((await check(100.00499)).checks![1].note).toBe('sample_differs_from_local_closes')
   expect((await check(100.01)).checks![1].points).toEqual([{day:start,comparison:'equal',referenceId:1}])
   const lookup = vi.fn(local)
-  await readWind(args,run({metrics:sample()}),lookup)
+  await windReceipt(args,run({metrics:sample()}),lookup)
   expect(lookup).not.toHaveBeenCalled()
 })
 
 it('所有候选与正式观测隔离，按日和周精确列明，查询可复查但无报价', async () => {
   const {db,file} = fixture()
-  const receipt = await readWind(args,run({metrics:sample()}))
+  const receipt = await windReceipt(args,run({metrics:sample()}))
   receipt.receivedAt = received
   archiveBatch(db,{receipt})
-  const response = await readWind(moveArgs,run(move))
+  const response = await windReceipt(moveArgs,run(move))
   response.receivedAt = received
   archiveBatch(db,{receipt:response})
   const report = marketChecks(db,start,end,received)
@@ -158,15 +158,13 @@ it('所有候选与正式观测隔离，按日和周精确列明，查询可复�
   expect(report.series.reduce((sum,c)=>sum+c.dates.length,0)).toBe(34)
   expect(report.series.find(s=>s.target==='shipping.scfi')?.dates).toEqual(['2025-04-04'])
   expect(report.series.find(s=>s.target==='shipping.wci')?.dates).toEqual([start])
-  expect(marketChecks(db,start,end,early).series.every(c=>c.status==='not_checked')).toBe(true)
-  expect(marketDay(db,'2025-04-06',received).supplementaryChecks).toEqual([])
+  expect(marketChecks(db,start,end,early).series).toHaveLength(0)
   const day = marketDay(db,start,received)
-  expect(day.supplementaryChecks).toHaveLength(8)
-  expect(day.rows).toHaveLength(36)
+  expect(day.rows).toHaveLength(18)
+  expect(day.rows.find(r=>r.id==='metals.copper_gold')).toBeUndefined()
   for (const {target} of details.values()) {
-    expect(coverage.find(c=>c.id===target)).toMatchObject({status:'权限受限',connected:false})
-    if (target.startsWith('shipping.')) continue
-    expect(day.rows.find(r=>r.id===target)).toMatchObject({status:'restricted',value:null,checks:[]})
+    expect(coverage.find(c=>c.id===target)).toBeUndefined()
+    expect(day.rows.find(r=>r.id===target)).toBeUndefined()
   }
   expect(summarize(coverage).connected).toBe(111)
   for(const table of ['observations','derived_values','forecasts','releases']) {
@@ -191,7 +189,7 @@ it('所有候选与正式观测隔离，按日和周精确列明，查询可复�
 
 it('禁止将借用的身份、未验证口径、错误动作或原始数值重放进候选核验',async ()=>{
   const {db}=fixture()
-  const receipt=await readWind(args,run({metrics:sample()}))
+  const receipt=await windReceipt(args,run({metrics:sample()}))
   receipt.receivedAt=received
   for (const patch of [{metric:'oil.wti'},{note:'near_contract'},{symbol:'G1139859'},{points:undefined},{value:123}]) {
     const batch=structuredClone(receipt)
@@ -202,12 +200,16 @@ it('禁止将借用的身份、未验证口径、错误动作或原始数值重�
   expect(db.prepare('SELECT count(*) n FROM commercial_receipts').get()?.n).toBe(0)
 })
 
-it('统一采集入口按已确认分组归档，重复调用和越权参数不会再次访问服务',async ()=>{
+it('已移除指标的手动请求在入队和调用供应商之前拒绝',async ()=>{
   const {db}=fixture()
-  const invoke=run({metrics:sample()})
-  const reader=async()=>({receipt:await readWind(args,invoke)})
-  expect(await collectCommercial(db,'wind',args,reader)).toMatchObject({status:'ok',checks:8,inserted:0})
-  expect(await collectCommercial(db,'wind',args,reader)).toMatchObject({reason:'duplicate'})
-  await expect(collectCommercial(db,'wind',['move',start,end,'MOVE.O'],reader)).rejects.toThrow()
-  expect(invoke).toHaveBeenCalledOnce()
+  const reader=vi.fn(async()=>({receipt:await windReceipt(args,run({metrics:sample()}))}))
+  for (const params of [args,moveArgs,['edb',start,end],...['market','equity','metals','credit','shipping','commodities']
+    .map(group=>['edb',start,end,group]),['edb','2026-02-28','2026-03-31','ism'],
+    ['settlement','2026-12-21','2026-12-22','clg27']]) {
+    await expect(collectCommercial(db,'wind',params,reader)).rejects.toThrow('invalid_commercial_request')
+  }
+  await expect(collectCommercial(db,'futu',['cts4','state','equity.sse','vol.vix'],reader))
+    .rejects.toThrow('invalid_commercial_request')
+  expect(reader).not.toHaveBeenCalled()
+  expect(db.prepare('SELECT count(*) n FROM commercial_receipts').get()?.n).toBe(0)
 })

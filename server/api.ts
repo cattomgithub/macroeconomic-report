@@ -7,6 +7,7 @@ import { forecastsAt, instant, observationAt, observationsByScope, validPeriod }
 import { indicators, releases } from './data/tables.ts'
 import { getJob } from './jobs.ts'
 import { listReports, readReport } from './reports.ts'
+import { catalog } from './collection/catalog.ts'
 import { coverage, matrix, summarize } from './collection/coverage.ts'
 import { channelStatus, localMetric, marketChecks, marketDay, pmiChecks, validReviewRange } from './collection/commercial/review.ts'
 import { calculate } from './collection/derived.ts'
@@ -104,10 +105,12 @@ export function buildApi(path: string, access?: ReaderAccess) {
       return { dataset: mode, report }
     })
 
+  // Earlier databases retain immutable dictionary entries outside the current scope.
+  const activeIds = new Set(catalog.map(i => i.id))
   app.get('/api/indicators', () => ({
     dataset: mode,
     indicators: orm.select().from(indicators).orderBy(indicators.id, indicators.validFrom)
-      .all().map(i => ({ ...i, basis: displayBasis(i), validFrom: i.validFrom || null })),
+      .all().filter(i => activeIds.has(i.id)).map(i => ({ ...i, basis: displayBasis(i), validFrom: i.validFrom || null })),
   }))
   app.get('/api/coverage', () => ({ dataset: mode, totals: summarize(coverage), matrix, coverage }))
   app.get('/api/quality', () => ({ dataset: mode, rows: recentQuality(db) }))
@@ -184,7 +187,7 @@ export function buildApi(path: string, access?: ReaderAccess) {
     '/api/observations/:id', ({ params, query }, reply) => {
       const asOf = cutoff(query.asOf)
       if (!asOf || !validPeriod(query.period)) return reply.code(400).send({ error: 'invalid_period_or_cutoff' })
-      if (localMetric(params.id)) return reply.callNotFound()
+      if (!activeIds.has(params.id) || localMetric(params.id)) return reply.callNotFound()
       if (query.scope !== undefined && (typeof query.scope !== 'string' || !query.scope.trim() || query.scope.length > 120)) {
         return reply.code(400).send({ error: 'invalid_scope' })
       }

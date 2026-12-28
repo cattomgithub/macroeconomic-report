@@ -1,13 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { instant, observationAt, validPeriod } from '../../data/store.ts'
-import { coverage } from '../coverage.ts'
+import { coverage, isMarket } from '../coverage.ts'
 import { calculate } from '../derived.ts'
 import { frontMonths } from './frontMonth.ts'
-import { goldCalendar } from './goldCalendar.ts'
 import { indexIndicators } from './indices.ts'
 import { commercialPmi } from './pmi.ts'
 import { shippingCalendar } from './shippingCalendar.ts'
-import { benchmarkReferences, checkId, details, gold, goldIdentifiedAt, ismSeries, wtiFeb } from './windCatalog.ts'
+import { benchmarkReferences, details, ismSeries, wtiFeb } from './windCatalog.ts'
 import { providers, type CheckDay } from './types.ts'
 
 export function localMetric(id: string) {
@@ -79,9 +78,7 @@ export function newsLeads(db: DatabaseSync, asOf: string) {
   return { source: '南方基金 ETFirst', asOf, confirmsPublication: false, rows }
 }
 
-const dimensions = ['利率与信用', '波动率', '外汇', '商品与贵金属', '权益']
-const targets = coverage.filter(c => (dimensions.includes(c.dimension) && c.frequency === '日') ||
-  ['jp.jgb.10y','jp.jgb.30y','de.bond.10y','fr.bond.10y','it.bond.10y','fr.de.10y','it.de.10y'].includes(c.id))
+const targets = coverage.filter(isMarket)
 
 // One trading date, never an implicit "latest" across time zones. A capability
 // check is not an observation. Infer dates from endpoints only on legacy
@@ -176,20 +173,6 @@ function contractChecks(day: string, evidence: Evidence[], calendar: Calendar) {
   })
 }
 
-function londonInputs(day: string, asOf: string, evidence: Evidence[]) {
-  const calendar = goldCalendar(day, asOf)
-  const copper = evidence.some(e => e.metric === 'metals.copper' && e.kind === 'series' &&
-    e.note === 'cash_settlement_time_unverified')
-  const candidate = evidence.some(e => e.provider === 'wind' && e.kind === 'series' &&
-    e.metric === checkId(gold) && e.symbol === gold.symbol)
-  const conflict = candidate && (calendar.status === 'no_auction' || calendar.status === 'no_pm')
-  const scheduled = calendar.status === 'scheduled'
-  // An explicit PM benchmark is required, even on days with an auction.
-  const goldPm = scheduled && evidence.some(e => e.metric === 'metals.gold' && e.kind === 'series')
-  return { ...calendar, copper, goldPm, sameDate: copper && goldPm, candidate, conflict,
-    candidateSameDate: scheduled && candidate && copper }
-}
-
 export function marketDay(db: DatabaseSync, period: string, asOf: string, local = false) {
   if (!validPeriod(period) || period.length !== 10) throw new Error('invalid_market_day')
   instant(asOf)
@@ -201,6 +184,7 @@ export function marketDay(db: DatabaseSync, period: string, asOf: string, local 
     const matched = evidence.filter(row => row.metric === id)
     const checks = matched.map(row => currentCheck(row, fact?.observation.id))
     const common = { id, name, unit, basis, dimension, checks }
+    if (status === '待同步') return { ...common, value: null, status: 'pending' }
     if (kind === 'derived') {
       const calc = calculate(db, id, period, asOf)
       return calc.value === null ? { ...common, value: null, status: calc.reason }
@@ -212,13 +196,10 @@ export function marketDay(db: DatabaseSync, period: string, asOf: string, local 
         status: hide ? 'local_only' : 'observed', value: hide ? null : fact.observation.value }
     }
     return { ...common, value: null, status: localMetric(id) && session?.is_open === 0 ? 'closed'
-      : matched.some(c => c.comparison !== 'missing_vendor') ? 'checked_only' : status === '权限受限' ? 'restricted' : 'missing' }
+      : matched.some(c => c.comparison !== 'missing_vendor') ? 'checked_only' : 'missing' }
   })
-  const calendar = frontMonths(period,period,asOf)
-  return { period, asOf, alignment: 'local_trading_date', simultaneous: false, rows,
-    supplementaryChecks: supplementFor(evidence), london: londonInputs(period,asOf,evidence),
-    shipping: shippingCalendar(period,asOf), frontMonths: calendar,
-    contractChecks: contractChecks(period,evidence,calendar) }
+  // The separate market-checks audit retains legacy contract and calendar evidence.
+  return { period, asOf, alignment: 'local_trading_date', simultaneous: false, rows }
 }
 
 // Bound a review to a month of dates. Reading the indexed receipt history
@@ -235,7 +216,6 @@ export function marketChecks(db: DatabaseSync, from: string, to: string, asOf: s
   const series = [...details.values()].map(s => ({
     ...s, dates: [] as string[], latestReceipt: null as string | null,
   }))
-  const london: ReturnType<typeof londonInputs>[] = []
   const shipping: ReturnType<typeof shippingCalendar> = []
   const calendar = frontMonths(from,to,asOf)
   const contracts: ReturnType<typeof contractChecks> = []
@@ -256,21 +236,19 @@ export function marketChecks(db: DatabaseSync, from: string, to: string, asOf: s
       const receivedAt = String(check.receivedAt)
       if (!entry.latestReceipt || receivedAt > entry.latestReceipt) entry.latestReceipt = receivedAt
     }
-    london.push(londonInputs(day,asOf,evidence))
     shipping.push(...shippingCalendar(day,asOf))
     contracts.push(...contractChecks(day,evidence,calendar))
   }
+  // Only a historical receipt in the requested window warrants an audit row.
+  const recorded = series.filter(s => s.dates.length)
+  const archived = new Set([...recorded, ...contracts].map(s => s.target))
   const passed = comparisons.filter(c => ['exact_match','precision_match'].includes(c.verdict)).length
   return {
     from, to, asOf, source: 'Wind Alice 万得金融数据服务', retention: 'checks_only',
     indices: { reference: '同花顺金融数据 API', decimals: 2, passed, comparisons },
-    series: series.filter(s => s.symbol !== gold.symbol || asOf >= goldIdentifiedAt || s.dates.length).map(s => ({ ...s,
-      status: !s.dates.length ? 'not_checked' : s.candidate ? 'candidate_only' : 'checked_only' })),
-    frontMonths: calendar, contractChecks: contracts, shipping, references: benchmarkReferences(asOf),
-    copperGold: { zone: 'Europe/London', simultaneous: false, matchedDays: london.filter(c => c.sameDate).length,
-      inputs: london.filter(c => c.copper || c.goldPm).map(({ day,copper,goldPm,sameDate }) => ({ day,copper,goldPm,sameDate })),
-      candidateMatchedDays: london.filter(c => c.candidateSameDate).length,
-      candidateDates: london.filter(c => c.candidateSameDate).map(c => c.day),
-      calendarConflicts: london.filter(c => c.conflict).map(c => c.day), calendar: london },
+    series: recorded.map(s => ({ ...s, status: s.candidate ? 'candidate_only' : 'checked_only' })),
+    frontMonths: { ...calendar, products: calendar.products.filter(p => archived.has(p.target)) },
+    contractChecks: contracts, shipping: shipping.filter(s => archived.has(s.metric)),
+    references: benchmarkReferences(asOf).filter(r => archived.has(r.target)),
   }
 }

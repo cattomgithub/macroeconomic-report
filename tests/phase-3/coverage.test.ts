@@ -40,6 +40,10 @@ it('四大经济体的六个维度均有原始目标，每格状态互斥且与�
     }
   }
   const s = summarize(coverage)
+  expect(s).toEqual({ total: 175, direct: 163, connected: 111, verified: 131, pending: 44, missing: 0, restricted: 0 })
+  expect(coverage.every(row => ['已验证', '待同步'].includes(row.status))).toBe(true)
+  expect(coverage.filter(row => row.kind === 'derived' && row.status === '待同步').map(row => row.id))
+    .toEqual(['cn.gdp.price_gap'])
   expect(s.total).toBe(s.verified + s.pending + s.missing + s.restricted)
   expect(s.direct).toBe(coverage.length - coverage.filter(row => row.kind === 'derived').length)
 })
@@ -62,6 +66,7 @@ it('只统计已实测的原始直连，历史原稿和派生公式不增加直�
 it('已验证派生项必须有同一报告期的实测输入，缺失输入的公式仍待同步', () => {
   const observations = originals.flatMap(r => r.observations)
   for (const [id, { inputs, formula, unit }] of Object.entries(definitions)) {
+    for (const input of inputs) expect(catalog.some(row => row.id === input), input).toBe(true)
     const complete = observations.some(o => o.indicatorId === inputs[0] && inputs.every(input =>
       observations.some(other => other.indicatorId === input && other.period === o.period)))
     expect(coverage.find(r => r.id === id), id).toMatchObject({
@@ -81,15 +86,14 @@ it('原稿逐行可追溯，复合分项、跨资产、补充国家和外贸均�
   })
   expect(new Set(coverage.map(r => r.line).filter(line => line !== null))).toEqual(new Set(rows))
   const idsFor = (label: string) => coverage.filter(r => r.line && original[r.line - 1].includes(label)).map(r => r.id)
-  expect(idsFor('ISM 制造业')).toHaveLength(8)
   expect(idsFor('基建')).toEqual(expect.arrayContaining(['cn.investment.infrastructure', 'cn.investment.infrastructure_broad']))
   expect(idsFor('人民币贷款总额')).toEqual(expect.arrayContaining([
     'cn.loans.rmb', 'cn.loans.rmb.stock', 'cn.loans.households', 'cn.loans.households.stock',
     'cn.loans.enterprise', 'cn.loans.enterprise.stock',
   ]))
   expect(idsFor('英国')).toEqual(expect.arrayContaining(['gb.bank_rate', 'gb.cpi.services', 'gb.wages']))
-  expect(idsFor('瑞士')).toContain('ch.policy_rate')
-  expect(idsFor('全球制造业与服务业 PMI')).toEqual(['world.pmi.manufacturing', 'world.pmi.services'])
+  expect(original.join('')).not.toContain('瑞士')
+  expect(coverage.some(row => row.economy === '瑞士' || row.id.startsWith('ch.') || row.id === 'metals.copper_gold')).toBe(false)
   expect(idsFor('经济预测')).toEqual(expect.arrayContaining([
     'us.sep.gdp', 'us.sep.inflation', 'ea.projection.gdp', 'jp.projection.gdp',
   ]))
@@ -99,15 +103,9 @@ it('原稿逐行可追溯，复合分项、跨资产、补充国家和外贸均�
   expect(idsFor('韩国')).toEqual(expect.arrayContaining(['kr.exports.10d', 'kr.exports.20d', 'kr.exports.chips']))
   expect(idsFor('台湾')).toContain('tw.export_orders')
   expect(idsFor('印度')).toContain('in.gdp.yoy')
-  expect(idsFor('航运')).toEqual(expect.arrayContaining(['shipping.bdi', 'shipping.scfi', 'shipping.wci']))
   expect(idsFor('关税')).toContain('policy.tariffs')
   expect(idsFor('TIPS')).toEqual(expect.arrayContaining(['us.ust.2y', 'us.ust.10y_2y', 'us.tips.10y']))
-  expect(idsFor('HY OAS')).toContain('us.hy.oas')
-  expect(idsFor('VIX')).toEqual(expect.arrayContaining(['vol.vix', 'vol.move']))
-  expect(idsFor('DXY')).toEqual(expect.arrayContaining(['fx.dxy', 'fx.usdcnh', 'fx.usdjpy', 'fx.eurusd']))
-  expect(idsFor('原油')).toEqual(expect.arrayContaining(['oil.brent', 'oil.wti', 'gas.ttf']))
-  expect(idsFor('工业金属')).toEqual(expect.arrayContaining(['metals.copper', 'metals.comex_copper']))
-  expect(idsFor('黄金')).toContain('metals.gold')
+  expect(idsFor('USD/JPY')).toEqual(expect.arrayContaining(['fx.usdjpy', 'fx.eurusd']))
   expect(coverage.some(row => row.dimension === '权益')).toBe(true)
   for (const id of ['us.trade.exports', 'ea.trade.exports']) expect(coverage.find(r => r.id === id)?.line).toBeNull()
 })

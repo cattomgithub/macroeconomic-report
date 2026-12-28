@@ -195,15 +195,15 @@ it('认证、权限与限流跨连接暂停同一渠道，只有次日手动任�
     const { db,path } = fixture()
     vi.useFakeTimers({toFake:['Date']})
     vi.setSystemTime(new Date(stamp))
-    const batch = async (): Promise<Batch> => ({ receipt: { provider: 'wind', action:'edb:2025-04-24:2025-04-25',
+    const batch = async (): Promise<Batch> => ({ receipt: { provider: 'wind', action:'edb:2025-04-24:2025-04-25:cn',
       receivedAt:new Date().toISOString(), outcome, calls:1 } })
     const read = vi.fn(batch)
-    const params = ['edb',days[0],days[1]]
+    const params = ['edb',days[0],days[1],'cn']
     expect(await collectCommercial(db,'wind',params,read)).toMatchObject({status:'failed',outcome})
     const other = openWriter(path)
     try {
       vi.setSystemTime(new Date('2025-04-29T15:59:59.000Z'))
-      expect(await collectCommercial(other,'wind',[...params,'market'],read)).toMatchObject({reason:'source_paused'})
+      expect(await collectCommercial(other,'wind',params,read)).toMatchObject({reason:'source_paused'})
       expect(read).toHaveBeenCalledOnce()
       vi.setSystemTime(new Date('2025-04-29T16:00:00.000Z'))
       await collectCommercial(other,'wind',params,read)
@@ -245,8 +245,8 @@ it('归档拒绝未来日期、伪造样本数量、外部链接、错误标识�
   expect(channelStatus(db,stamp).receipts).toHaveLength(0)
   archiveBatch(db,{receipt:wind})
   const row = (period:string) => marketDay(db,period,stamp).rows.find(r => r.id === 'vol.vix')
-  expect(row(days[1])).toMatchObject({status:'checked_only',value:null})
-  expect(row('2025-04-26')).toMatchObject({status:'restricted',value:null})
+  expect(row(days[1])).toBeUndefined()
+  expect(row('2025-04-26')).toBeUndefined()
 })
 
 it('后续完整日线可纠正早期空日历，更晚冲突保留旧价格并记入质检和调用记录', async () => {
@@ -276,7 +276,7 @@ it('交互授权与静默读取只认一次成功请求，失败的重复任务�
   expect(read).toHaveBeenCalledOnce()
   const retry = vi.fn(async (): Promise<Batch> => ({receipt:{provider:'futu',action:'state',receivedAt:stamp,
     calls:1,outcome:'timeout'}}))
-  const group = ['equity.hsi','equity.sse']
+  const group = ['equity.csi300','equity.sse']
   await collectCommercial(db,'futu',['cts4','state',...group],retry)
   expect(await collectCommercial(db,'futu',['cts4','state',...group.reverse()],retry))
     .toMatchObject({reason:'previous_incomplete'})

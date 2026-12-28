@@ -21,7 +21,6 @@ export const definitions: Record<string, Definition> = {
   'cn.ppi_cpi': { inputs: ['cn.ppi.yoy', 'cn.cpi.yoy'], formula: 'PPI 同比 − CPI 同比', unit: '百分点', apply: points },
   'cn.pmi.output_orders': { inputs: ['cn.pmi.output', 'cn.pmi.orders'], formula: '制造业生产指数 − 新订单指数', unit: '指数点', apply: points },
   'fx.usdjpy': { inputs: ['fx.eurjpy', 'fx.eurusd'], formula: '每欧元日元数 ÷ 每欧元美元数', unit: 'JPY/USD', apply: ratio },
-  'metals.copper_gold': { inputs: ['metals.copper', 'metals.gold'], formula: '铜价 ÷ 金价', unit: '金衡盎司/吨', apply: ratio },
   'us.net_liquidity': { inputs: ['us.fed.assets', 'us.tga', 'us.onrrp'], formula: '美联储总资产 − TGA − ON RRP',
     unit: '亿美元', apply: (a, b, c) => a - b - c },
 }
@@ -66,11 +65,6 @@ export function combine(metric: string, period: string, facts: (Fact | undefined
   // Pair rates only within the same policy decision or the same daily bulletin.
   if ((metric === 'ea.mro_dfr' || metric === 'fr.de.10y') && facts[0].release.id !== facts[1].release.id) {
     return missing('edition_mismatch')
-  }
-  // A trading date alone does not establish simultaneous commodity valuations.
-  if (metric === 'metals.copper_gold' && (!facts[0].release.releasedAt
-    || facts.some(f => f.release.timeBasis !== 'valuation' || f.release.releasedAt !== facts[0].release.releasedAt))) {
-    return missing('valuation_mismatch')
   }
   const [a, b, c] = facts.map(f => f.observation.value)
   if (def.apply === ratio && b === 0) return missing('zero_denominator')

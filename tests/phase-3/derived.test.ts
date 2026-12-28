@@ -84,16 +84,12 @@ it('周三余额和日度输入必须同日，零逆回购与缺失区分', () =
   expect(calculate(db, 'us.net_liquidity', wed, asOf)).toMatchObject({ value: 980, unit: '亿美元' })
 })
 
-it('铜金比必须同一估值时刻且分母非零', () => {
-  const time = '2026-04-10T15:00:00.000Z'
-  const db = database(synthetic('metals.copper', 10_000, day, time), synthetic('metals.gold', 2_500, day, time))
-  const copper = observationAt(db, 'metals.copper', day, asOf)!
-  const gold = observationAt(db, 'metals.gold', day, asOf)!
-  const ratio = (other: typeof gold) => combine('metals.copper_gold', day, [copper, other])
-  expect(ratio(gold)).toMatchObject({ value: 4, unit: '金衡盎司/吨' })
-  expect(ratio({ ...gold, release: { ...gold.release, releasedAt: '2026-04-10T15:01:00.000Z' } }))
-    .toEqual({ value: null, reason: 'valuation_mismatch' })
-  expect(ratio({ ...gold, observation: { ...gold.observation, value: 0 } }))
+it('移除金属输入后停算铜金比，交叉汇率仍拒绝零分母', () => {
+  const db = database(...ecbSample)
+  expect(calculate(db, 'metals.copper_gold', day, asOf)).toEqual({ value: null, reason: 'unknown_metric' })
+  const yen = observationAt(db, 'fx.eurjpy', day, asOf)!
+  const usd = observationAt(db, 'fx.eurusd', day, asOf)!
+  expect(combine('fx.usdjpy', day, [yen, { ...usd, observation: { ...usd.observation, value: 0 } }]))
     .toEqual({ value: null, reason: 'zero_denominator' })
 })
 

@@ -6,7 +6,7 @@ import { appendEdition } from '../pipeline.ts'
 import type { IndexBatch } from './fuyao.ts'
 import { equitySymbols, indexIndicators, indexLocator, indexUrl } from './indices.ts'
 import { leadLabel, validEtfirst } from './etfirst.ts'
-import { validWind, validWindCheck, windSeriesCount } from './wind.ts'
+import { validWindAction, validWindCheck, windSeriesCount } from './wind.ts'
 import { validFutuCheck } from './futu.ts'
 import { outcomes, providers, type Check, type Receipt } from './types.ts'
 
@@ -123,7 +123,7 @@ export function archiveBatch(db: DatabaseSync, batch: Batch) {
   const [action, target, end, group] = r.action.split(':')
   if (r.provider === 'etfirst') requireValid(validEtfirst(r.action.split(':')))
   if (r.provider === 'wind') {
-    requireValid(validWind(r.action.split(':')) && end < r.receivedAt.slice(0, 10) &&
+    requireValid(validWindAction(r.action.split(':')) && end < r.receivedAt.slice(0, 10) &&
       Object.keys(r).every(k => ['provider','action','receivedAt','outcome','calls','checks','leads'].includes(k)))
     if (checks.length) requireValid(r.calls === 1 && ['ok','partial'].includes(r.outcome))
     if (r.outcome === 'ok') requireValid(checks.length === windSeriesCount(action,group) &&

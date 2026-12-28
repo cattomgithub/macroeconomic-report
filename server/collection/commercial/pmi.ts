@@ -1,5 +1,4 @@
 import { instant, validPeriod } from '../../data/store.ts'
-import { coverage } from '../coverage.ts'
 
 // Audit of publication metadata only. A survey month, an embargo, a wire
 // timestamp and the time we could verify the document are different facts.
@@ -110,17 +109,17 @@ const audit = {
   ]),
 }
 
-const targets = coverage.filter(({ id }) => /^(us\.ism|cn\.ratingdog|(ea|de|fr|in|world)\.pmi)\./.test(id))
-
 export function commercialPmi(period: string, asOf: string) {
   if (!validPeriod(period) || period.length !== 7 || period[5] === 'Q') throw Error('invalid_pmi_month')
   const docs = instant(asOf) >= audit.checkedAt ? audit.months.get(period) ?? [] : []
-  const rows = targets.map(({ id, name }) => {
+  // Historical audit only. No current inventory entries or placeholder targets.
+  const fieldsById = new Map(docs.flatMap(doc => Object.entries(doc.fields)))
+  const rows = [...fieldsById].map(([id, name]) => {
     const releases = docs.flatMap(({ fields, ...report }) => fields[id] ? [{
       ...report, field: fields[id], checkedAt: audit.checkedAt,
       releaseDate: (report.source === 'ISM' ? report.wireAt : report.embargoAt).slice(0, 10),
     }] : [])
-    return { id, name, status: releases.length ? 'checked_only' : 'not_checked', releases }
+    return { id, name, status: 'checked_only', releases }
   })
   return {
     period, asOf, retention: 'checks_only', documents: docs.length,

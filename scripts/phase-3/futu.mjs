@@ -40,6 +40,11 @@ const positive = value => Number.isFinite(value) && value > 0
 const observed = (ms, now) => Number.isSafeInteger(ms) && ms >= 1e12 && ms <= now
 
 export function validQuery(kind, metrics) {
+  return metrics.every(id => id === 'equity.sse' || id === 'equity.csi300') && validReceiptQuery(kind, metrics)
+}
+
+// Retain the symbol and session rules needed to replay historical receipts.
+export function validReceiptQuery(kind, metrics) {
   if (kind === 'permission') return metrics.length === 0
   if (!metrics.length || new Set(metrics).size !== metrics.length ||
       !metrics.every(m => typeof m === 'string' && Object.hasOwn(assets, m))) return false
@@ -143,6 +148,11 @@ function batch(kind, metrics, data, skipped, now) {
 
 export async function probeQuote(kind, metrics, invoke = readQuote, now = Date.now) {
   if (!validQuery(kind, metrics)) throw Error('invalid_futu_query')
+  return quoteReceipt(kind, metrics, invoke, now)
+}
+
+export async function quoteReceipt(kind, metrics, invoke, now = Date.now) {
+  if (!validReceiptQuery(kind, metrics)) throw Error('invalid_futu_query')
   const codes = metrics.map(m => assets[m][0])
   const args = kind === 'permission' ? {} : kind === 'daily' ? { symbol: codes[0], ktype: 2, autype: 0, num: dailyLimit }
     : { code_list: codes }

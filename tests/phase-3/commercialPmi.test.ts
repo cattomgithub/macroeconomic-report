@@ -7,14 +7,13 @@ const feb = commercialPmi('2026-02', checkedAt)
 const mar = commercialPmi('2026-03', checkedAt)
 const get = (result: typeof feb, id: string) => result.rows.find(row => row.id === id)!.releases
 
-it('逐月核对 20 项受限目标，联合发布的原稿按文件计数，多字段和多版本分别保留', () => {
-  const targets = coverage.filter(c => [12, 36, 57, 91, 93].includes(c.line ?? 0) && c.id !== 'in.gdp.yoy')
-  expect(targets).toHaveLength(20)
-  expect(targets.every(c => c.status === '权限受限' && !c.connected)).toBe(true)
+it('逐月追溯 20 项已退出研究范围的历史记录，联合发布的原稿按文件计数，多字段和多版本分别保留', () => {
+  const active = new Set(coverage.map(c => c.id))
   const documents = new Set<string>()
   for (const result of [feb, mar]) {
     expect(result).toMatchObject({ checkedTargets: 20, documents: 18, retention: 'checks_only' })
-    expect(result.rows.map(r => r.id)).toEqual(targets.map(c => c.id))
+    expect(result.rows).toHaveLength(20)
+    expect(result.rows.some(r => active.has(r.id))).toBe(false)
     expect(result.rows.every(r => r.status === 'checked_only')).toBe(true)
     const releases = result.rows.flatMap(r => r.releases)
     expect(releases).toHaveLength(28)
@@ -46,8 +45,7 @@ it('原稿解禁、发稿或本次核验前的截点都看不到后来核实的�
     commercialPmi('2026-04', checkedAt),
   ]) {
     expect(result).toMatchObject({ checkedTargets: 0, documents: 0 })
-    expect(result.rows).toHaveLength(20)
-    expect(result.rows.every(r => r.status === 'not_checked' && !r.releases.length)).toBe(true)
+    expect(result.rows).toEqual([])
     expect(JSON.stringify(result)).not.toContain('documentId')
   }
 })

@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
-import { probeQuote } from '../../scripts/phase-3/futu.mjs'
+import { quoteReceipt, probeQuote } from '../../scripts/phase-3/futu.mjs'
 import { readQuote } from '../../scripts/phase-1/futunn.mjs'
-import { readFutu, validFutu } from '../../server/collection/commercial/futu.ts'
+import { futuReceipt, readFutu, validFutu } from '../../server/collection/commercial/futu.ts'
 
 const now = Date.parse('2025-12-29T06:45:00.000Z')
 const hk = 'equity.hsi', us = 'equity.sp500', fx = 'fx.usdcnh'
@@ -11,10 +11,10 @@ const bar = (n: number) => ({ code: 'HK.800000', date: 20251200 + n,
   time_key: Date.parse('2025-12-' + n + 'T00:00:00+08:00'), close_price: 98765 })
 const snapshot = { code: 'HK.800000', update_time: now - 800, data_date: '2025-12-29', last_price: 98765 }
 const run = async (kind: string, metrics: string[], data: unknown, extra = {}) => {
-  const receipt = await probeQuote(kind, metrics, async () => ({
+  const receipt = await quoteReceipt(kind, metrics, async () => ({
     reply: { structuredContent: { ret_code: 0, data, ...extra } },
   }), () => now)
-  return readFutu(['cts4', kind, ...metrics], async () => JSON.stringify(receipt))
+  return futuReceipt(['cts4', kind, ...metrics], async () => JSON.stringify(receipt))
 }
 
 test('只读指令只接受既有主机、固定品种和明确的工具组合', async () => {
@@ -29,8 +29,10 @@ test('只读指令只接受既有主机、固定品种和明确的工具组合',
   }
   await expect(readQuote('trade', {})).rejects.toThrow('invalid_quote')
   expect(validFutu(['cts4', 'permission'])).toBe(true)
-  expect(validFutu(['cts4', 'snapshot', us, fx])).toBe(true)
-  expect(validFutu(['cts4', 'daily', 'equity.nikkei225'])).toBe(true)
+  expect(validFutu(['cts4', 'snapshot', us, fx])).toBe(false)
+  expect(validFutu(['cts4', 'snapshot', 'equity.csi300', 'equity.sse'])).toBe(true)
+  await expect(probeQuote('snapshot', [us, fx], async () => ({ stopped: 'auth' }))).rejects.toThrow('invalid_futu_query')
+  expect(validFutu(['cts4', 'daily', 'equity.nikkei225'])).toBe(false)
 })
 
 test('SSH 入口拒绝选项、追加参数、改主机和注入，离线无须 SSH', () => {
@@ -99,7 +101,7 @@ test('部分快照无权读取时显式停止，缺项不补，拒绝重复和�
 
 test('一次未复权日线请求，剔除市场当地当日，不留行情原值或正文', async () => {
   const calls: unknown[] = []
-  const receipt = await probeQuote('daily', [hk], async (kind, args) => {
+  const receipt = await quoteReceipt('daily', [hk], async (kind: string, args: unknown) => {
     calls.push({ kind, args })
     const data = { kline_list: [22, 23, 24, 26, 29].map(bar) }
     return { reply: { content: [{ text: JSON.stringify({ ret_code: 0, data, secret: 98765 }) }] } }
@@ -109,7 +111,7 @@ test('一次未复权日线请求，剔除市场当地当日，不留行情原�
     kind: 'daily', count: 4, first: '2025-12-22', last: '2025-12-26', note: 'current_day_excluded',
   }] })
   expect(JSON.stringify(receipt)).not.toMatch(/98765|close_price|secret/)
-  expect(await readFutu(['cts4', 'daily', hk], async () => JSON.stringify(receipt))).toEqual(receipt)
+  expect(await futuReceipt(['cts4', 'daily', hk], async () => JSON.stringify(receipt))).toEqual(receipt)
   expect((await run('daily', [hk], { kline_list: [bar(29)] })).outcome).toBe('empty')
   expect((await run('daily', [hk], { kline_list: [bar(24)] })).outcome).toBe('partial')
 })
@@ -125,7 +127,7 @@ test('美国日线按纽约日期而非 UTC 判断，禁止错日期或紊乱顺
 })
 
 test('业务拒绝、限流、配额和鉴权失败不使用随附旧值，不泄露错误原文', async () => {
-  const blocked = await probeQuote('daily', [hk], async () => ({
+  const blocked = await quoteReceipt('daily', [hk], async () => ({
     reply: { error: { code: 'permission_denied', message: 'secret' } },
   }), () => now)
   expect(blocked).toMatchObject({ outcome: 'permission', calls: 1 })
@@ -144,12 +146,12 @@ test('接收端只接纳预期标的及限定字段，SSH 中断按已用一次�
   for (const patch of [{ last_price: 98765 }, { note: 'secret' }, { symbol: 'US..IXIC' }, { metric: 'equity.nasdaq' },
     { count: 10 }, { at: '2035-01-01T00:00:00.000Z' }]) {
     const reply = { ...valid, checks: [{ ...valid.checks![0], ...patch }] }
-    const res = await readFutu(['cts4', 'snapshot', hk], async () => JSON.stringify(reply))
+    const res = await futuReceipt(['cts4', 'snapshot', hk], async () => JSON.stringify(reply))
     expect(res.outcome).toBe('invalid')
     expect(res.checks).toBeUndefined()
   }
   const calls: string[][] = []
-  const fail = await readFutu(['cts4', 'state', hk, fx], async args => {
+  const fail = await futuReceipt(['cts4', 'state', hk, fx], async args => {
     calls.push(args)
     return ''
   })
@@ -168,7 +170,7 @@ test('盘后撮合状态按富途的字段保存，缺日及当地尚未来到�
   }
   const beforeMidnight = Date.parse('2025-12-29T02:00:00.000Z')
   const data = {market_state_list:[{code:'US..SPX',market_state:'MORNING',time_date:20251229}]}
-  const late = await probeQuote('state',[us],async()=>({reply:{structuredContent:{ret_code:0,data}}}),()=>beforeMidnight)
+  const late = await quoteReceipt('state',[us],async()=>({reply:{structuredContent:{ret_code:0,data}}}),()=>beforeMidnight)
   expect(late).toMatchObject({outcome:'empty',checks:[{count:0}]})
 })
 
@@ -188,7 +190,7 @@ test('日线只传实际返回的已结束日期，拒绝插入日期、错误�
   const result = await run('daily',[hk],{kline_list:[22,23,24,26,29].map(bar)})
   const check = result.checks![0]
   expect(check.points).toEqual([22,23,24,26].map(d=>({day:'2025-12-'+d})))
-  const altered = (change: object) => readFutu(['cts4','daily',hk],async()=>JSON.stringify({
+  const altered = (change: object) => futuReceipt(['cts4','daily',hk],async()=>JSON.stringify({
     ...result, checks:[{...check,...change}],
   }))
   for (const patch of [

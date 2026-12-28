@@ -114,7 +114,7 @@ npm run collect -- history-series .local/observed.sqlite ea.hicp.yoy 2026-01 202
 npm run collect -- history-plan .local/observed.sqlite treasury 2024-01 2026-12
 ```
 
-[P2 后续核验](docs/phase-3/p2-verification.md)支持按月查 [20 项商业 PMI 原稿](docs/phase-3/commercial-pmi.md)，按日核对黄金下午场、四种期货近月、航运排期和富途日线。[P2 补充核验](docs/phase-3/p2-supplement.md)记录两条境内指数逐日对照。[P2 首轮](docs/phase-3/p2.md)接入 Wind、富途、南方基金 ETFirst 和同花顺。四个渠道只按需读取。同花顺的上证综指、沪深 300 收盘序列仅供本人在本机查看。以下命令只读已有记录，不使用账号额度。
+当前研究范围共 175 项，包含 111 项直连、9 项原稿样本、11 项已验证派生指标及 44 项待同步指标。Wind 手动行情核验仅保留 `edb 起日 止日 cn`，富途行情仅保留上证综指和沪深 300。同花顺的两条指数收盘序列仍限本机查看。原 [P2 记录](docs/phase-3/p2-verification.md)和 `pmi-checks`、`market-checks`、`channels` 保留历史核验依据，已移除的指标不再列入当前市场与研究目录。以下命令只读已有记录，不使用账号额度。
 
 ```sh
 npm run collect -- pmi-checks .local/observed.sqlite 2026-03

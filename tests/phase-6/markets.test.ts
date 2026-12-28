@@ -293,11 +293,9 @@ it('冲突禁止绘制为有效读数，保留双方观测；带凭据的原文�
   expect(JSON.stringify(result)).not.toMatch(/private123|private456/)
 })
 
-it('本机专用、待授权及其派生项即使有观测亦不返回数值或原始记录', () => {
+it('本机专用指标隐藏数值，已移除指标不进入目录和市场', () => {
   const rows = [
     ['equity.csi300', 'CN-INDICES', 'fuyao'],
-    ['metals.copper', 'COPPER', 'metals'],
-    ['metals.gold', 'GOLD', 'metals'],
   ]
   const db = fixture(
     rows.map(([indicatorId, family, sourceId]) => ({
@@ -318,7 +316,12 @@ it('本机专用、待授权及其派生项即使有观测亦不返回数值或�
   )
   const lookup = readerIndicators(db, end)
   const prices = readerMarkets(db, end, true)
-  for (const id of [...rows.map(([id]) => id), 'metals.copper_gold']) {
+  for (const id of ['ch.policy_rate', 'metals.copper_gold', 'metals.copper', 'metals.gold', 'vol.vix', 'cn.afre.private', 'us.ism.services']) {
+    expect(lookup.some(r => r.id === id)).toBe(false)
+    expect(prices.some(r => r.id === id)).toBe(false)
+    expect(readerSeries(db, id, end)).toBeNull()
+  }
+  for (const id of ['equity.csi300', 'equity.sse']) {
     expect(lookup.find((r) => r.id === id)?.reason).toContain('授权')
     expect(prices.find((r) => r.id === id)).toMatchObject({ value: null, knownAt: null, change: null })
     expect(prices.find((r) => r.id === id)).not.toHaveProperty('spark')

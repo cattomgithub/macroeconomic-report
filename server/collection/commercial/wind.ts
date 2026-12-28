@@ -116,6 +116,11 @@ export function validWindCheck(c: Check, group?: string, action = 'edb') {
 }
 
 export function validWind(args: string[]) {
+  return args[0] === 'edb' && args[3] === 'cn' && validWindAction(args)
+}
+
+// Old receipts must remain verifiable even for groups no longer collected.
+export function validWindAction(args: string[]) {
   const [action, start, end, group] = args
   if (![start, end].every(s => validPeriod(s) && s.length === 10) || start > end ||
     end >= new Date().toISOString().slice(0, 10)) return false
@@ -232,9 +237,17 @@ function inspect(metrics: unknown, requested: Series[], start: string, end: stri
   return { outcome: checks.length === requested.length && !incomplete ? 'ok' : 'partial', checks }
 }
 
-export async function readWind(args: string[], run: Run = runCli,
-  reference?: (metric: string, period: string, asOf: string) => ReturnType<LocalClose>): Promise<Receipt> {
-  const valid = validWind(args)
+type Reference = (metric: string, period: string, asOf: string) => ReturnType<LocalClose>
+
+export async function readWind(args: string[], run: Run = runCli, reference?: Reference): Promise<Receipt> {
+  if (!validWind(args)) return { provider: 'wind', action: 'invalid', receivedAt: new Date().toISOString(),
+    outcome: 'invalid', calls: 0 }
+  return windReceipt(args, run, reference)
+}
+
+export async function windReceipt(args: string[], run: Run,
+  reference?: Reference): Promise<Receipt> {
+  const valid = validWindAction(args)
   const action = valid ? args.join(':') : 'invalid'
   const receipt = (outcome: Outcome, calls = 1): Receipt => ({
     provider: 'wind', action, receivedAt: new Date().toISOString(), outcome, calls,

@@ -33,7 +33,6 @@ const additionalSources: Source[] = [
   { id: 'nyfed', name: 'Federal Reserve Bank of New York',
     usage: '© 2026 Federal Reserve Bank of New York. Content from the New York Fed subject to the Terms of Use at newyorkfed.org. 本项目自行换算单位及计算衍生值。' },
   { id: 'mof-jp', name: '日本财务省', usage: '取日本财务省日债利率表，按当地交易日引用，本项目摘编。' },
-  { id: 'metals', name: '金属行情待选', usage: '合约、定盘时刻和留存授权待确认。' },
 ]
 
 const yieldRate = {
@@ -47,7 +46,6 @@ const cn = {
 const balance = {
   ...yieldRate, dimension: '货币流动性', unit: '亿美元', change: '余额', frequency: '周',
 } as const
-const metals = { ...yieldRate, economy: '全球', sourceId: 'metals', change: '价格' }
 
 export const additionalIndicators: Indicator[] = [
   ...indexIndicators,
@@ -82,9 +80,6 @@ export const additionalIndicators: Indicator[] = [
   { ...balance, id: 'us.fed.assets', family: 'US-FED', name: '美联储总资产', sourceId: 'fed', basis: '周三时点余额' },
   { ...balance, id: 'us.tga', family: 'US-TGA', name: '财政部一般账户', sourceId: 'fed', basis: '周三时点余额' },
   { ...balance, id: 'us.onrrp', family: 'US-RRP', name: '隔夜逆回购', sourceId: 'nyfed', basis: '当日隔夜操作中标额', frequency: '日' },
-  // Definitions for alignment tests and future sources. No synthetic market data is seeded.
-  { ...metals, id: 'metals.copper', family: 'COPPER', name: '铜', unit: '美元/吨', basis: '同日同一估值时点' },
-  { ...metals, id: 'metals.gold', family: 'GOLD', name: '黄金', unit: '美元/金衡盎司', basis: '同日同一估值时点' },
 ]
 
 export const catalog = [...indicators, ...additionalIndicators]

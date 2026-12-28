@@ -11,7 +11,7 @@ import { initializeCatalog } from '../../server/collection/catalog.ts'
 import { archiveBatch } from '../../server/collection/commercial/archive.ts'
 import { readFuyao } from '../../server/collection/commercial/fuyao.ts'
 import { channelStatus, marketChecks, marketDay } from '../../server/collection/commercial/review.ts'
-import { readWind } from '../../server/collection/commercial/wind.ts'
+import { readWind, windReceipt } from '../../server/collection/commercial/wind.ts'
 import type { Check, Receipt } from '../../server/collection/commercial/types.ts'
 
 const days = ['2025-04-21','2025-04-22','2025-04-23','2025-04-24','2025-04-25']
@@ -55,13 +55,11 @@ function sparse(): Receipt {
   }]}
 }
 
-it('稀疏日序列可按确切日期查看，区间内未返回的日期和早于接收时刻的查询都不标记为已核', () => {
+it('已移除的稀疏序列只在历史渠道回执中保留确切日期', () => {
   const {db} = fixture()
   const receipt = sparse()
   archiveBatch(db,{receipt})
-  const row = (day:string,at=checked) => marketDay(db,day,at).rows.find(r=>r.id==='vol.vix')!
-  expect(row(days[2],original).checks).toHaveLength(0)
-  expect(days.map(day => row(day).status)).toEqual(['checked_only','restricted','checked_only','restricted','checked_only'])
+  for (const day of days) expect(marketDay(db,day,checked).rows.some(r=>r.id==='vol.vix')).toBe(false)
   expect(channelStatus(db,checked).checks[0]).toMatchObject({points:receipt.checks![0].points})
   expect(channelStatus(db,original).checks).toHaveLength(0)
   const changed = sparse()
@@ -178,8 +176,8 @@ it('兼容旧版指纹和范围回执，不补造内部日期',()=>{
   const {id} = archiveBatch(db,{receipt})
   expect(db.prepare('SELECT fingerprint FROM commercial_receipts WHERE id=?').get(id)?.fingerprint).toBe(old)
   expect(archiveBatch(db,{receipt}).repeated).toBe(true)
-  expect(marketDay(db,days[0],checked).rows.find(r=>r.id==='vol.vix')!.status).toBe('checked_only')
-  expect(marketDay(db,days[2],checked).rows.find(r=>r.id==='vol.vix')!.status).toBe('restricted')
+  expect(marketDay(db,days[0],checked).rows.find(r=>r.id==='vol.vix')).toBeUndefined()
+  expect(marketDay(db,days[2],checked).rows.find(r=>r.id==='vol.vix')).toBeUndefined()
   expect(channelStatus(db,checked).checks[0]).not.toHaveProperty('points')
 })
 
@@ -215,7 +213,7 @@ it('无引用的核验可独立重放，旧版整组一致不构成修订后的�
   await closes(db)
   const metric = {meta:{code:'M0020188',name:'上证综合指数',source:'上海证券交易所',freq:'日',unit:'点'},
     date:['20250421'],value:[12345.67]}
-  const plain = await readWind(['edb',days[0],days[0],'equity'],async()=>({stdout:JSON.stringify({metrics:[metric]}),code:0}))
+  const plain = await windReceipt(['edb',days[0],days[0],'equity'],async()=>({stdout:JSON.stringify({metrics:[metric]}),code:0}))
   plain.receivedAt = checked
   archiveBatch(db,{receipt:plain})
   const fake = {...plain,outcome:'ok' as const}

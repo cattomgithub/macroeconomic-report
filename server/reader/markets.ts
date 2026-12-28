@@ -3,7 +3,7 @@ import { instant, observationHistory } from '../data/store.ts'
 import { catalog } from '../collection/catalog.ts'
 import { localMetric } from '../collection/commercial/review.ts'
 import { sourceConflict } from '../collection/conflicts.ts'
-import { coverage, type Coverage } from '../collection/coverage.ts'
+import { coverage, isMarket, type Coverage } from '../collection/coverage.ts'
 import { localDate } from '../collection/csv.ts'
 import { combine, definitions } from '../collection/derived.ts'
 import { calendarDay } from '../collection/historyCalendar.ts'
@@ -88,7 +88,6 @@ export interface ReaderMarket extends ReaderIndicator {
 
 const dictionary = new Map(catalog.map((entry) => [entry.id, entry]))
 const inventory = new Map(coverage.map((row) => [row.id, row]))
-const markets = new Set(['利率与信用', '波动率', '外汇', '商品与贵金属', '权益'])
 const missing = '该截点暂无可用观测'
 const restricted = '暂无网页展示授权'
 
@@ -98,21 +97,19 @@ function inputs(row: Coverage) {
 
 function access(row: Coverage) {
   if (localMetric(row.id)) return '限本机研究，未授权网页展示'
-  if (row.status === '权限受限') return restricted
-  if (row.status === '来源缺失') return '尚无可核验来源'
   const keys = inputs(row)
-  if (keys.some((id) => localMetric(id) || inventory.get(id)?.status === '权限受限')) return restricted
+  if (keys.some(localMetric)) return restricted
   if (row.status !== '已验证' || !keys.length || keys.some((id) => !dictionary.has(id))) return '待同步'
   return null
 }
 
 function describe(row: Coverage): ReaderIndicator {
   const { id, name, economy, dimension, unit, frequency, basis, source, kind } = row
-  const market = frequency === '日' && (markets.has(dimension) || dimension === '财政信用')
+  const market = isMarket(row)
   return { id, name, economy, dimension, unit, frequency, source, basis, kind, market, reason: access(row) }
 }
 
-// The inventory includes planned and restricted sources. Presence in a dictionary or a
+// The inventory includes planned and local-only sources. Presence in a dictionary or a
 // successful collector probe cannot establish that a value was known at the given time.
 export function readerIndicators(db: DatabaseSync, asOf: string): ReaderIndicator[] {
   const rows = db
@@ -264,7 +261,6 @@ const calculationIssues: Record<string, string> = {
   missing_input: '同一报告期缺少输入值',
   zero_denominator: '分母为零，无法计算',
   edition_mismatch: '输入来自不同批次',
-  valuation_mismatch: '估值时点无法对齐',
   unit_mismatch: '输入单位不一致',
   basis_mismatch: '统计口径不一致',
 }

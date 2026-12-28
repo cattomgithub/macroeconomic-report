@@ -62,7 +62,7 @@ async function main() {
     if (args.length !== 3 && !(args.length === 4 && option==='--refresh')) throw Error(usage)
     const refresh = option === '--refresh'
     if (action === 'history-plan') {
-      const db = openReader(file)
+      const db = openReader(file, 'report')
       try { return print(historyPlan(db,feed,from,to,refresh)) } finally { db.close() }
     }
     const db = openWriter(file)
@@ -78,7 +78,7 @@ async function main() {
     const id = action === 'history-series' ? args.shift() : undefined
     if (args.length < 2 || args.length > 3) throw Error(usage)
     const [from,to,asOf = new Date().toISOString()] = args
-    const db = openReader(file)
+    const db = openReader(file, 'report')
     try {
       db.exec('BEGIN')
       if (id === undefined) return print(historyAudit(db,from,to,asOf))
@@ -103,7 +103,7 @@ async function main() {
     const offset = action === 'market-checks' ? 2 : action === 'market' || action === 'pmi-checks' ? 1 : 0
     if (args.length < offset || args.length > offset + 1) throw new Error(usage)
     const asOf = args[offset] ?? new Date().toISOString()
-    const db = openReader(file)
+    const db = openReader(file, 'report')
     try {
       db.exec('BEGIN')
       if (action === 'pmi-checks') return print(pmiChecks(db,args[0],asOf))
@@ -121,7 +121,7 @@ async function main() {
     } finally { db.close() }
   }
   if (action === 'quality' || action === 'derive' || action === 'bls-pending') {
-    const db = openReader(file)
+    const db = openReader(file, 'report')
     try {
       if (action === 'bls-pending' && !args.length) return print(missedBls(db, new Date()))
       if (action === 'quality' && !args.length) return print(recentQuality(db))

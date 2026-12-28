@@ -15,7 +15,7 @@ import { fetchEuWages } from './euWages.ts'
 import { fetchEurostat, type EuroFeed } from './eurostat.ts'
 import { fetchJgb } from './jgb.ts'
 import { fetchTreasury } from './treasury.ts'
-import { fetchFed } from './fed.ts'
+import { fetchFed, shiftedFedMonths } from './fed.ts'
 import { fetchRrp } from './rrp.ts'
 import { fetchPce, fetchUsGdp, fetchUsTrade } from './bea.ts'
 import { fetchClaims } from './claims.ts'
@@ -102,7 +102,7 @@ export function dailyPlan(now: Date) {
     if (day <= 7) { add('fed', previous); add('claims', previous) }
     if (day >= 3) add('fed', month)
     if (day >= 7) add('claims', month)
-  }
+  } else for (const period of shiftedFedMonths(now)) add('fed', period)
   for (const offset of [-1, -2]) {
     for (const feed of monthlyEuro) {
       if (shift(month, offset) >= '2026') add(feed, shift(month, offset))
@@ -198,10 +198,11 @@ export function blockedProviders(db: DatabaseSync, slot: string) {
 type RangeReader = (task: Task, request: typeof fetch, fallback: () => Promise<Release[]>) => Promise<Release[]>
 
 export async function runTasks(db: DatabaseSync, tasks: Task[], slot: string, request: typeof fetch = fetch,
-  rangeReader?: RangeReader) {
+  rangeReader?: RangeReader, worker?: { pauseSlot: string, verify: () => void }) {
   if (dataset(db) !== 'live') throw new Error('live_database_required')
+  const pauseSlot = worker?.pauseSlot ?? slot
   const outcomes = []
-  const stopped = blockedProviders(db, slot)
+  const stopped = blockedProviders(db, pauseSlot)
   // Reuse shared files within one batch, never across runs.
   const shared = new Map<string, Response>()
   const cached: typeof fetch = async (url, options) => {
@@ -215,7 +216,7 @@ export async function runTasks(db: DatabaseSync, tasks: Task[], slot: string, re
   }
   for (const { feed, target, requiredDay } of tasks) {
     const provider = providerOf(feed)
-    if (stopped.has(provider) || blockedProviders(db, slot).has(provider)) {
+    if (stopped.has(provider) || blockedProviders(db, pauseSlot).has(provider)) {
       outcomes.push({ feed, target, status: 'pending', inserted: 0, unchanged: 0,
         issues: [{ period: target, code: 'source_paused' }] })
       continue
@@ -230,7 +231,7 @@ export async function runTasks(db: DatabaseSync, tasks: Task[], slot: string, re
       // A current-day check must never report a previous operation as today's result.
       if (requiredDay && !rows.some(row => row.period === requiredDay)) throw new Error('no_current_operation')
       return rows
-    })
+    }, worker?.verify)
     outcomes.push({ feed, target, ...result })
     if (result.status === 'failed' && result.issues.some(i => /^(http_|read_failed)/.test(i.code))) stopped.add(provider)
   }
@@ -244,6 +245,7 @@ export const schedules = [
   { time: '30 17 * * *', feeds: ['eu-bonds', 'it-bonds'] },
   { time: '35 5 * * *', feeds: ['treasury', 'ecb', 'rrp', 'gdpnow', 'us-budget'] },
   { time: '55 5 * * 5', feeds: ['fed', 'claims'] },
+  { time: '55 5 * * 0-4,6', feeds: ['fed'] },
   { time: '0 9 * * *', feeds: ['jgb'] },
   { time: '35 9,11,16 * * *', feeds: ['pmi'] },
   { time: '40 9 * * *', feeds: ['lpr', 'overnight'] },

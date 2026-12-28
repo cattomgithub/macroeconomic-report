@@ -64,7 +64,7 @@ function parse(month: string, rows: unknown, capturedAt: string, through = month
 // SWEA's unauthenticated quota is 5 requests/minute per IP. Share a rolling
 // limit between scheduled checks and multi-month backfills in this process.
 const starts: number[] = []
-async function waitForSlot() {
+export async function waitForEuBondSlot() {
   while (starts.length >= 5) {
     const remaining = starts[0] + 61_000 - performance.now()
     if (remaining > 0) await delay(Math.ceil(remaining))
@@ -81,7 +81,7 @@ export async function fetchEuBondRange(month: string, through: string, request: 
   const url = monthUrl(month,through)
   const limit = month === through ? 65_536 : 524_288
   if (through + '-01' >= localDate(zone, new Date().toISOString())) throw new Error('not_due')
-  if (request === fetch) await waitForSlot()
+  if (request === fetch) await waitForEuBondSlot()
   const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(20_000) })
     .catch(() => { throw new Error('read_failed') })
   if (!response.ok) throw new Error('http_' + response.status)

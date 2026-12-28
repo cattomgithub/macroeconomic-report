@@ -1,0 +1,55 @@
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { expect, it, onTestFinished } from 'vitest'
+
+// Use a fake SSH transport and an empty "home" with spaces. A release check
+// cannot contact any provider or consume an actual single-use job in this test.
+function command() {
+  const root = mkdtempSync(join(tmpdir(), 'collector ssh-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const node = join(root, '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node')
+  const project = join(root, 'Library/Application Support/macroeconomic-report')
+  mkdirSync(dirname(node), { recursive: true })
+  mkdirSync(join(project, 'p4-20261228/app'), { recursive: true })
+  writeFileSync(join(root, 'ssh'), `#!/bin/sh
+set -eu
+test "$6" = cts4 || exit 45
+shift 6
+export BLS_ARCHIVE_ACCESS=restored
+exec "$@"
+`, { mode: 0o700 })
+  writeFileSync(node, `#!/bin/sh
+printf '%s\\n' "$@"
+`, { mode: 0o700 })
+  return (args: string[]) => {
+    const { status, stdout } = spawnSync('/bin/sh', ['scripts/phase-3/cts4.sh', ...args], {
+      env: { PATH: root + ':/usr/bin:/bin', HOME: root, BLS_ARCHIVE_ACCESS: 'restored' },
+      encoding: 'utf8',
+    })
+    return { status, lines: stdout.replaceAll(project, 'ROOT').split('\n').slice(0,-1) }
+  }
+}
+
+it('SSH 只读 cts4 留存的核验结果，旧触发命令和额外参数均被拒绝', () => {
+  const run = command()
+  const show = ['scripts/phase-3/release-checks.ts', 'show']
+  expect(run(['releases'])).toEqual({status: 0, lines: show})
+  for (const family of ['US-CPI','US-NFP','CN-PMI']) {
+    expect(run(['release',family])).toEqual({status: 0, lines: [...show,family]})
+    expect(run(['window',family,'2026-12'])).toEqual({status: 1, lines: []})
+  }
+  expect(run(['release','US-NFP;exit'])).toEqual({status: 1, lines: []})
+})
+
+it('只传入预定操作和简单的提供方名，拒绝未核期次、控制符和任意命令', () => {
+  const run = command()
+  expect(run(['status']).lines).toEqual(['server/resident.ts','status','ROOT/resident.sqlite'])
+  expect(run(['audit']).lines).toEqual(['scripts/phase-3/overnight.ts','show'])
+  expect(run(['pause','stat-jp']).lines).toEqual(['server/resident.ts','pause','ROOT/resident.sqlite','stat-jp'])
+  for (const args of [['exec'], ['status','bad'],['resume','a b'],['pause','a;exit'],['resume','-e'],
+    ['window','US-NFP','2027-01'],['window','US-CPI','2026-12','restored'],['window','OTHER','2026-12']]) {
+    expect(run(args)).toEqual({ status: 1, lines: [] })
+  }
+})

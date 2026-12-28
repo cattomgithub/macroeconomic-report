@@ -12,6 +12,9 @@
     "test:phase2": "vitest run tests/*.test.ts",
     "test:phase3": "vitest run tests/phase-3",
     "collect": "node server/collect.ts",
+    "resident": "node server/resident.ts",
+    "agent": "node scripts/phase-3/launchagent.ts",
+    "cts4": "sh scripts/phase-3/cts4.sh",
     "db": "node server/cli.ts",
     "replay": "node server/replay.ts",
     "start": "node server/api.ts"

@@ -212,7 +212,7 @@ function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[], h
 }
 
 export async function collectBatch(db: DatabaseSync, feed: Feed, target: string, slot: string,
-  read: () => Promise<Release[]>): Promise<Summary> {
+  read: () => Promise<Release[]>, verifyWorker?: () => void): Promise<Summary> {
   if (!validPeriod(target) || target.length !== 7 || quarterly(feed) !== target.includes('Q')) {
     throw new Error('invalid_target')
   }
@@ -238,16 +238,18 @@ export async function collectBatch(db: DatabaseSync, feed: Feed, target: string,
   try {
     const rows = await read() // No network waits in SQLite transactions.
     return transaction(db, () => {
+      verifyWorker?.()
       const summary = ingest(db, feed, target, rows, slot.endsWith(':history'))
       complete(db, lease)
       return log(summary)
     })
   } catch (e) {
     const message = e instanceof Error ? e.message : ''
-    if (message === 'lease_lost') throw e
+    if (message === 'lease_lost' || message === 'collector_lease_lost') throw e
     const code = /^(http_\d{3}|read_failed|not_due|combined_period|no_current_operation|time_unconfirmed|access_pending|pdf_unavailable|check_manually|conflicting_replay|indicator_mismatch|invalid_observation)$/
       .test(message) ? message : 'collection_failed'
     return transaction(db, () => {
+      verifyWorker?.()
       fail(db, lease, { code, retryable: /^(read_failed|http_5\d\d)$/.test(code) })
       return log({ status: ['not_due', 'access_pending', 'time_unconfirmed', 'combined_period', 'no_current_operation', 'http_404'].includes(code) ? 'pending' : 'failed',
         inserted: 0, unchanged: 0, issues: [{ period: target, code }] })

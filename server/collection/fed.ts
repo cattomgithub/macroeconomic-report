@@ -29,6 +29,22 @@ export function fedArchiveDate(period: string) {
 export const fedEarliest = (period: string) => period === '2026-12-23' ? '2026-12-28T21:30:00.000Z' : null
 const url = (period: string) => base + fedArchiveDate(period).replaceAll('-', '') + '/'
 
+// Add the 05:55 Beijing check after a confirmed exception. The requested
+// month belongs to the Wednesday balance sheet, even across a year boundary.
+export function shiftedFedMonths(now: Date): string[] {
+  const day = localDate('Asia/Shanghai', now.toISOString())
+  if (new Date(day).getUTCDay() === 5) return []
+  const slot = Date.parse(day + 'T05:55:00+08:00')
+  const targets = new Set<string>()
+  for (const [period, archive] of shifts) {
+    if (nextDay(archive).toISOString().slice(0, 10) !== day) continue
+    const earliest = fedEarliest(period)
+    if (earliest && Date.parse(earliest) > Math.min(slot, now.getTime())) continue
+    targets.add(period.slice(0, 7))
+  }
+  return [...targets]
+}
+
 // An archive date is a candidate only. Never infer a holiday shift or a release time.
 export function fedDates(month: string, today?: string, asOf = new Date().toISOString()): string[] {
   validateMonth(month)

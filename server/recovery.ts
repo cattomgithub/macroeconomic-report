@@ -1,7 +1,7 @@
 import { closeSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
-import { openReader } from './db.ts'
+import { dataset, openReader } from './db.ts'
 
 export function assertIntegrity(db: DatabaseSync): void {
   if (db.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok') {
@@ -70,4 +70,21 @@ export function backupDatabase(source: string, target: string): Promise<void> {
 
 export function restoreDatabase(source: string, target: string): Promise<void> {
   return snapshot(source, target, 'restore')
+}
+
+// Never create an empty replacement DB because the intended volume disappeared.
+// Migrations and initialization are deliberate, separate CLI operations.
+export function verifyResidentDatabase(file: string) {
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    const stat = lstatSync(file + suffix, { throwIfNoEntry: false })
+    if (!stat && !suffix) throw Error('database_required')
+    if (stat && (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600 ||
+      (process.getuid && stat.uid !== process.getuid()))) throw Error('unsafe_database')
+  }
+  const db = openReader(file)
+  try {
+    if (dataset(db) !== 'live') throw Error('live_database_required')
+    if (db.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'wal') throw Error('wal_required')
+    assertIntegrity(db)
+  } finally { db.close() }
 }

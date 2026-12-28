@@ -2,7 +2,9 @@
 
 [指标清单](../../Idea.md)列出研究范围、指标口径与观察重点。出刊节奏、研究顺序、首页与报告详情按[已确认的规划](page://page_8bab8bf652c88191a006e4b777a1e313)执行。报告从市场定价切入，先看领先指标，再用硬数据验证。下文的任务时刻只用于取数。四类定期报告的截止和出刊时间、重大事件点评的触发和审阅留在后续阶段。
 
-**最新进度见 [P3 历史补核](p3-supplement.md)**。另见[首轮验收](p3.md)和[人民币贷款差分估算](loan-estimates.md)。本机实际库的 [111 项历史明细](history-coverage.md)覆盖各来源可核实的日期。回填前可用 `history-plan` 检查分批范围。使用 [交易日历](history-calendar.md)和已核发布版本检查滚动窗口。
+**最新进度见 [P4 常驻采集与运行保障](p4.md)**。cts4 的用户级 LaunchAgent 接续完整历史库采集，开发机保留 P3 原库。用 `npm run cts4 -- status` 查看最新心跳、来源暂停、近期版本变化和每日备份。下文的开发机历史示例不反映 cts4 后续写入。
+
+[P3 历史补核](p3-supplement.md)、[首轮验收](p3.md)和[人民币贷款差分估算](loan-estimates.md)记录历史核验。本机实际库的 [111 项历史明细](history-coverage.md)覆盖各来源可核实的日期。回填前可用 `history-plan` 检查分批范围。使用 [交易日历](history-calendar.md)和已核发布版本检查滚动窗口。
 
 [P2 后续核验](p2-verification.md)新增[商业 PMI 期次](commercial-pmi.md)、[期货交割月与黄金下午场](commodity-basis.md)、[信用与航运日历](credit-shipping.md)，复测富途和同花顺。[上轮补充核验](p2-supplement.md)的两条境内指数仍有 10 次逐日对照按两位小数通过。授权和统计定义限制见[P2 首轮](p2.md)。
 
@@ -28,15 +30,15 @@ npm run collect -- derive .local/phase3.sqlite surprise.us.cpi.yoy 2026-03
 
 ## 公开来源采集
 
-下列操作会联网。这里列出最初七个来源的复测示例，新增来源及实测期次见 [P0 与 P1 验收记录](p0-p1.md)。命令自动初始化独立采集库，拒绝写入回放库。已有数据库升级前按[备份与恢复步骤](../phase-2/recovery.md)保留快照，再用 `npm run db -- migrate FILE live` 或 `npm run db -- migrate FILE replay` 执行升级。
+下列操作会联网。这里列出最初七个来源的复测示例，新增来源及实测期次见 [P0 与 P1 验收记录](p0-p1.md)。示例使用开发机独立测试库，拒绝写入回放库。已有数据库升级前按[备份与恢复步骤](../phase-2/recovery.md)保留快照，再用 `npm run db -- migrate FILE live` 或 `npm run db -- migrate FILE replay` 执行升级。
 
 ```sh
 for feed in treasury ecb jgb fed rrp; do
-  npm run collect -- backfill .local/observed.sqlite "$feed" 2026-04
+  npm run collect -- backfill .local/manual.sqlite "$feed" 2026-04
 done
-npm run collect -- backfill .local/observed.sqlite hicp 2026-03
-npm run collect -- backfill .local/observed.sqlite gdp 2026-Q1
-npm run collect -- quality .local/observed.sqlite
+npm run collect -- backfill .local/manual.sqlite hicp 2026-03
+npm run collect -- backfill .local/manual.sqlite gdp 2026-Q1
+npm run collect -- quality .local/manual.sqlite
 ```
 
 | 来源和命令名 | 本次回填范围 | 结果及边界 |
@@ -51,14 +53,14 @@ npm run collect -- quality .local/observed.sqlite
 
 **纽约联储。** [操作结果](https://markets.newyorkfed.org/api/rp/results/search.json?startDate=2026-04-01&endDate=2026-04-30)同时含正、逆回购。只取常规、固定利率、同日结算、隔夜逆回购的最终结果，排除小额演习。用总中标额与国债担保明细核对，美元除以一亿。4 月 8 日为 177,000,000 美元。单位换算与流动性代理计算均由本项目完成。参见[纽约联储操作说明](https://www.newyorkfed.org/markets/desk-operations/reverse-repo)和[使用条款](https://www.newyorkfed.org/privacy/termsofuse)。© 2026 Federal Reserve Bank of New York. Content from the New York Fed subject to the Terms of Use at newyorkfed.org.
 
-**美国 CPI。** [定日原稿适配器](cpi.md)核对总体、核心、同比、环比和表 A 前值，保留首段方向检查。第一阶段的 [BLS 访问排障](../phase-1/bls-access.md)仍待站方实质回复，本轮未直连复测。可用 `npm run collect -- cpi-file .local/observed.sqlite 2026-04-10 2026-03 < cpi_04102026.htm` 导入已核实来源的本地原稿，回填从本次核验时起可见。联网命令 `cpi` 使用相同的发布日期和统计月，默认记为 `access_pending`，不自动请求。只有确认归档访问已恢复后才为单次请求设置 `BLS_ARCHIVE_ACCESS=restored`。不以历史序列、财经日历或模型预测代替原稿。
+**美国 CPI。** [定日原稿适配器](cpi.md)核对总体、核心、同比、环比和表 A 前值，保留首段方向检查。第一阶段的 [BLS 访问排障](../phase-1/bls-access.md)仍待站方实质回复，本轮未直连复测。可用 `npm run collect -- cpi-file .local/manual.sqlite 2026-04-10 2026-03 < cpi_04102026.htm` 导入已核实来源的本地原稿，回填从本次核验时起可见。联网命令 `cpi` 使用相同的发布日期和统计月，默认记为 `access_pending`，不自动请求。只有确认归档访问已恢复后才为单次请求设置 `BLS_ARCHIVE_ACCESS=restored`。不以历史序列、财经日历或模型预测代替原稿。
 
 **中国历史样本。** 引自国家统计局网站 www.stats.gov.cn 的 [3 月 CPI](https://www.stats.gov.cn/sj/zxfb/202604/t20260410_1963264.html)和 [3 月 PPI](https://www.stats.gov.cn/sj/zxfb/202604/t20260410_1963263.html)均取全国当月同比。货币数据取[人民银行一季度金融统计数据报告](https://www.pbc.gov.cn/goutongjiaoliu/113456/113469/2026041311133582598/index.html)第三节月末可比口径同比，注 5 说明 M1 自 2025 年 1 月起包括个人活期存款和非银行支付机构客户备付金。字典拒绝将新 M1 定义套入生效前的统计期。上述 3 月样本只进入回放库。11 月数据已分别通过[国家统计局](nbs.md)和[人民银行](pbc.md)原稿直连核验。中国官方源的自动接入和商业渠道权限详见[分用途说明](../phase-1/sources.md)。
 
 ## 定时与恢复
 
 - `backfill` 末尾可再加结束期，含首尾，单次至多 12 个月或 12 个季度。Eurostat 仅支持 2026 年起的指定统计范围。日本多月回填复用同一份历史文件。
-- `npm run collect -- once .local/observed.sqlite` 执行当日计划。`npm run collect -- watch .local/observed.sqlite` 以前台进程保持定时器，输出下一次触发的 UTC 时刻。停止时等待在途任务，未安装 LaunchAgent。跨日停机后可按遗漏期间回填。
+- 常驻服务使用 [P4 公开来源清单](p4.md)。`once` 和 `watch` 保留为前台手工入口，使用比常驻服务更宽的候选计划，未应用常驻白名单、补跑和人工暂停。仅在单独核准范围及独立库中使用，不与 cts4 服务并行执行。
 - [Croner 定时配置](../../server/collection/schedule.ts)按北京时间运行。每日 05:35 同步美债、欧央行汇率与纽约联储操作，周五 05:55 核对 H.4.1，每日 09:00 同步日债，19:30 核对 Eurostat 最近两个月或两个季度。日表月初前五日复查前月，首日只查前月。上述时间是本阶段的采集默认值，无法承诺当日出刊前所有来源均已更新。
 - [持久化任务](../../server/collection/pipeline.ts)按来源、目标期、北京时间日期、手动或定时触发方式和 15 分钟窗口去重。403、429 的暂停范围仍按提供方和自然日计算。读取时不持有写锁，核验后在一个事务内写入版本、派生结果、任务结果和异常。不同日期数值及状态相同则沿用首个采集时点。改变时另存版本及修订前值，旧报告的引用保持不变。
 - 403 和 429 暂停当天同一提供方后续请求，重启仍生效。HICP 与 GDP 共用 Eurostat 暂停状态。临时网络错误或 5xx 可重跑，按任务尝试上限控制。未发布、部分缺项和解析失败分别记录，失败日志只含分类，不含响应正文。审核过的早期数据可按旧截点取回。

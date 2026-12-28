@@ -9,7 +9,8 @@ export function inspect(db: DatabaseSync) {
   const tables = ['schema_migrations', 'sources', 'indicators', 'events', 'releases', 'observations',
     'forecasts', 'reports', 'drafts', 'parts', 'citations', 'reviews', 'publications', 'jobs', 'job_attempts',
     'collection_runs', 'quality_issues', 'derived_values', 'forecast_receipts', 'release_evidence',
-    'commercial_receipts', 'commercial_checks', 'commercial_check_days', 'commercial_leads', 'index_sessions']
+    'commercial_receipts', 'commercial_checks', 'commercial_check_days', 'commercial_leads', 'index_sessions',
+    'resident_state', 'resident_tasks', 'resident_pauses']
   return {
     dataset: dataset(db),
     journal: db.prepare('PRAGMA journal_mode').get()?.journal_mode,
@@ -38,7 +39,7 @@ async function main() {
   } else if (action !== 'check' || arg !== undefined) {
     throw new Error(usage)
   }
-  const reader = action === 'backup' || action === 'restore' ? openReader(arg!, 'snapshot') : openReader(file)
+  const reader = openReader(action === 'backup' || action === 'restore' ? arg! : file, 'snapshot')
   try {
     if (needsMigration(reader)) {
       assertIntegrity(reader)

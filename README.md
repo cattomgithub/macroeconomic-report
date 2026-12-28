@@ -3,6 +3,21 @@ Macroeconomic Report
 
 ## 第三阶段
 
+**[P4 常驻采集与运行保障](docs/phase-3/p4.md)** 已在家庭 Mac mini（SSH 别名 `cts4`）启动。常驻写入端为该机的 `~/Library/Application Support/macroeconomic-report/resident.sqlite`。开发机 `.local/observed.sqlite` 保留迁移时的数据，以下 P3、P2 历史查询仍可离线运行，两机不自动同步。
+
+在开发机仓库根目录执行下列命令。第一条只预览计划，后三条通过 SSH 读取实际服务、心跳、任务和备份状态。`check` 遇运行告警返回退出码 2。
+
+```sh
+npm run resident -- plan public
+npm run cts4 -- agent
+npm run cts4 -- status
+npm run cts4 -- check
+```
+
+**跨日复查**安排在 2026 年 12 月 29 日北京时间 09:15，由 cts4 独立执行一次。用 `npm run --silent cts4 -- audit` 查看保存在 cts4 的结果。提前查看返回 `not_due`，不消耗复查机会。
+
+常驻计划含 28 个公开采集项，排除 BLS 归档、自动访问条件待核的来源和商业渠道。中国 PMI、美国非农和 CPI 的[三次单独核验](docs/phase-3/p0-p1-update.md#三次一次性核验)由 cts4 的三个独立 LaunchAgent 定时执行并写入同一运行库。开发机原有三项任务已经暂停。用 `npm run --silent cts4 -- releases` 查看全部结果，或用 `npm run --silent cts4 -- release CN-PMI` 查看单项。启停、暂停来源和恢复方法见 [P4 操作说明](docs/phase-3/p4.md)。
+
 [P3 历史补核](docs/phase-3/p3-supplement.md)补齐美国周度失业金历史，扩充中美日 GDP 版本、中国物价和信贷、日本工资与贸易，按各自来源核查欧洲国债日期。欧元区 HICP 默认查询改用与定日稿一致的 EA。中国新增贷款的[累计差分估算](docs/phase-3/loan-estimates.md)仅作参考。以下查询均离线读取。
 
 ```sh
@@ -43,7 +58,7 @@ npm run test:phase3
 npm start -- .local/phase3.sqlite
 ```
 
-联网回填和前台定时采集使用独立的 `live` 库。定时任务只读公开来源，未安装常驻服务。BLS 归档访问仍待站方回复，默认不联网重试美国 CPI 及非农。
+联网回填和前台定时采集使用独立的 `live` 库。前台 `watch` 使用较宽的候选计划，勿与常驻进程共用运行库。BLS 归档访问仍待站方回复，默认不联网重试美国 CPI 及非农。
 
 ## 第二阶段
 

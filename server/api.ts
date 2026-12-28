@@ -10,6 +10,7 @@ import { coverage, matrix, summarize } from './collection/coverage.ts'
 import { channelStatus, localMetric, marketChecks, marketDay, pmiChecks, validReviewRange } from './collection/commercial/review.ts'
 import { calculate } from './collection/derived.ts'
 import { recentQuality } from './collection/pipeline.ts'
+import { residentStatus } from './collection/residentStatus.ts'
 import { historyAudit, historySeries, validHistoryRange } from './collection/history.ts'
 import { sourceConflict } from './collection/conflicts.ts'
 import { displayBasis } from './collection/releaseBasis.ts'
@@ -31,7 +32,7 @@ function cutoff(value?: string) {
 
 // No worker, model, write connection or third-party credentials in this process.
 export function buildApi(path: string) {
-  const db = openReader(path)
+  const db = openReader(path, 'report')
   const mode = dataset(db)
   const orm = drizzle({ client: db })
   const app = Fastify({ logger: false })
@@ -68,6 +69,10 @@ export function buildApi(path: string) {
   }))
   app.get('/api/coverage', () => ({ dataset: mode, totals: summarize(coverage), matrix, coverage }))
   app.get('/api/quality', () => ({ dataset: mode, rows: recentQuality(db) }))
+  app.get('/api/collector', () => {
+    db.exec('BEGIN')
+    try { return residentStatus(db) } finally { db.exec('ROLLBACK') }
+  })
   type Range = Cutoff & {from:string, to:string}
   app.get<{ Querystring: Range }>('/api/history', ({query},reply) => {
     const asOf = cutoff(query.asOf)

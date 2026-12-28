@@ -79,7 +79,8 @@ function result(db: DatabaseSync, family: string, period: string) {
 
 // One attempt per planned release, even across process restarts. No model or
 // vendor calls. A missed window cannot be reported as a timely observation.
-export async function verifyWindow(db: DatabaseSync, family: string, period: string, request: typeof fetch = fetch) {
+export async function verifyWindow(db: DatabaseSync, family: string, period: string, request: typeof fetch = fetch,
+  options: { noticesOnly?: boolean } = {}) {
   if (dataset(db) !== 'live') throw Error('live_database_required')
   const plan = planFor(family, period)
   if (!plan?.plannedAt) throw Error('time_unconfirmed')
@@ -96,7 +97,7 @@ export async function verifyWindow(db: DatabaseSync, family: string, period: str
     const existing = windowStatus(db, family, period, new Date().toISOString())
     if (existing?.state === 'original') {
       status = 'already_collected'
-    } else if (plan.feed !== 'pmi' && process.env.BLS_ARCHIVE_ACCESS !== 'restored') {
+    } else if (plan.feed !== 'pmi' && (options.noticesOnly || process.env.BLS_ARCHIVE_ACCESS !== 'restored')) {
       const notices = await syncNotices(db, request, [family, period, plan.plannedAt.slice(0, 10)])
       status = notices.length ? 'notice_only' : 'notice_not_found'
     } else {

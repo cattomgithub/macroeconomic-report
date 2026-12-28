@@ -28,7 +28,7 @@
 
 ### 三次一次性核验
 
-均已在开发机 Codex 中启用，以下为北京时间。PMI 沿用原任务及原对话，增加同一份原稿的入库、分项和时点核验。两项美国事件在本次对话中汇报。设备须在线，Codex 可运行并能访问项目、网络和本地采集库。尚未到达真实窗口。
+[P4](p4.md#三项独立发布核验) 已将下列任务迁到 cts4 本机。三项均由用户级 LaunchAgent 独立触发，写入同一运行库，并将核验结果保存在 cts4。开发机原任务已暂停，原对话不再自动汇报。以下时间均为北京时间。尚未到达真实窗口。
 
 | 指标与统计月 | 计划发布 | 核验 | 停止接收现场任务 |
 | --- | --- | --- | --- |
@@ -36,14 +36,15 @@
 | 美国非农，2026-12 | 2027-01-08 21:30 | 21:40 | 22:00 |
 | 美国 CPI，2026-12 | 2027-01-13 21:30 | 21:40 | 22:00 |
 
-[一次性命令](../../server/collection/releaseWindow.ts)对每个事件、报告期及计划时刻只认领一次。到点前返回 `not_due`，错过 30 分钟窗口返回 `missed_window`，均不联网。启动时已取得原稿则复用入库结果。未确认 BLS 恢复时只查与当期和发布日期相符的官方通知。确认后才可显式启用归档访问。程序不重新查询供应商，也不自动启动出刊。先前的供应商数值不经阅读 API 返回。
+[一次性命令](../../server/collection/releaseWindow.ts)对每个事件、报告期及计划时刻只认领一次。到点前返回 `not_due`，错过 30 分钟窗口返回 `missed_window`，均不联网。启动时已取得原稿则复用入库结果。未确认 BLS 恢复时只查与当期和发布日期相符的官方通知。若另行确认恢复，须单独调整访问方式。程序不重新查询供应商，也不自动启动出刊。先前的供应商数值不经阅读 API 返回。
 
-以下三条命令会在各自窗口内联网并消耗一次核验机会。任务已安排，无需手动重复运行。
+开发机通过以下只读命令查看已保存的结果。查看不会触发核验、补跑或消耗次数。美国两项单次任务仅查公开通知，BLS 归档暂停继续生效。
 
 ```sh
-node server/collect.ts window .local/observed.sqlite CN-PMI 2026-12
-node server/collect.ts window .local/observed.sqlite US-NFP 2026-12
-node server/collect.ts window .local/observed.sqlite US-CPI 2026-12
+npm run --silent cts4 -- releases
+npm run --silent cts4 -- release CN-PMI
+npm run --silent cts4 -- release US-NFP
+npm run --silent cts4 -- release US-CPI
 ```
 
 ## P1 采集验证

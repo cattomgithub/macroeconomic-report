@@ -158,10 +158,10 @@ async function read(q: Query, request: typeof fetch): Promise<Release[]> {
   const response = await request(q.url, { redirect: 'error', signal: AbortSignal.timeout(20_000) })
     .catch(() => { throw new Error('read_failed') })
   if (!response.ok) throw new Error('http_' + response.status)
+  check(response.status === 200 && Number(response.headers.get('content-length')) <= 262_144)
+  const raw = await response.text().catch(() => { throw new Error('read_failed') })
+  check(raw.length <= 262_144)
   try {
-    check(response.status === 200 && Number(response.headers.get('content-length')) <= 262_144)
-    const raw = await response.text()
-    check(raw.length <= 262_144)
     return decode(q, JSON.parse(raw), new Date().toISOString())
   } catch {
     throw new Error('check_manually')

@@ -7,6 +7,7 @@ import { recordRelease, registerDictionary } from '../../server/data/store.ts'
 import { catalog, initializeCatalog } from '../../server/collection/catalog.ts'
 import { calculate } from '../../server/collection/derived.ts'
 import { calendarDay, dailyContinuity, jgbEarliest } from '../../server/collection/historyCalendar.ts'
+import { sessions } from '../../server/collection/historySessions.ts'
 import { fetchJgb } from '../../server/collection/jgb.ts'
 import { fetchRrp } from '../../server/collection/rrp.ts'
 
@@ -46,12 +47,62 @@ it('逐来源区分提前收盘、周末、联储停做与 TARGET 关闭，未�
   expect(calendarDay('JP-JGB','2026-09-22')).toBe('closed')
   expect(calendarDay('JP-JGB','2026-12-25')).toBe('expected')
   expect(calendarDay('JP-JGB','2026-12-31')).toBe('closed')
-  for (const invalid of ['2026-Q1','2025-02-29','2024-12','2021-12-31','2027-01-01']) {
+  for (const invalid of ['2026-Q1','2025-02-29','2024-12','2021-12-31','2028-01-01']) {
     expect(calendarDay('US-UST',invalid)).toBe('unknown')
   }
   expect(calendarDay('EU-BONDS','2026-04-04')).toBe('closed')
   expect(dailyContinuity('US-UST',['2021-12-31','2022-01-03'])).toBe('observed_only')
   expect(dailyContinuity('US-UST',['2021-12-31','2022-01-04'])).toBe('incomplete_window')
+})
+
+it('2027 年跨年和年度排期按来源核算，下一年不沿用未核假期', () => {
+  const days = Array.from({ length: 365 }, (_, i) => new Date(Date.UTC(2027,0,1+i)).toISOString().slice(0,10))
+  for (const [family,total,prior] of [
+    ['US-UST',249,'31'], ['US-TIPS',249,'31'], ['US-RRP',249,'31'], ['ECB-FX',258,'31'],
+    ['EU-BONDS',253,'30'], ['IT-BONDS',256,'30'], ['JP-JGB',244,'30'],
+  ] as const) {
+    expect(days.filter(d => calendarDay(family,d) === 'expected')).toHaveLength(total)
+    expect(days.filter(d => calendarDay(family,d) === 'unknown')).toEqual(
+      family === 'US-RRP' ? ['2027-03-26','2027-06-18','2027-12-24'] : [])
+    expect(dailyContinuity(family,['2026-12-' + prior,'2027-01-04'])).toBe('calendar_checked')
+    expect(dailyContinuity(family,['2026-12-' + prior,'2027-01-05'])).toBe('incomplete_window')
+    expect(calendarDay(family,'2028-01-01')).toBe('unknown')
+  }
+})
+
+it('2027 年区分美债提前收盘、瑞典银行日、MTS 仅结算日与 TARGET 关闭日', () => {
+  for (const f of ['US-UST','US-TIPS']) {
+    for (const day of ['03-25','05-28','07-02','11-26','12-23','12-31']) {
+      expect(calendarDay(f,'2027-' + day)).toBe('expected')
+    }
+    for (const day of ['03-26','06-18','07-05','12-24']) expect(calendarDay(f,'2027-' + day)).toBe('closed')
+  }
+  for (const day of ['2027-03-26','2027-03-29']) {
+    for (const f of ['EU-BONDS','IT-BONDS','ECB-FX']) expect(calendarDay(f,day)).toBe('closed')
+  }
+  for (const day of ['2027-01-06','2027-05-06','2027-06-25']) {
+    expect(calendarDay('EU-BONDS',day)).toBe('closed')
+    for (const f of ['IT-BONDS','ECB-FX']) expect(calendarDay(f,day)).toBe('expected')
+  }
+  for (const day of ['2027-12-24','2027-12-31']) {
+    for (const f of ['EU-BONDS','IT-BONDS']) expect(calendarDay(f,day)).toBe('closed')
+    expect(calendarDay('ECB-FX',day)).toBe('expected')
+  }
+})
+
+it('纽约联储未确认的特殊交易日既不补值也不判停做，仍检查相邻的已核操作日', () => {
+  const {db} = fixture()
+  const march = sessions(db,'US-RRP','2027-03','2027-04-01T12:00:00.000Z')!
+  expect(march.unknown).toEqual(['2027-03-26'])
+  expect(march.closed).not.toContain('2027-03-26')
+  expect(march.expected).not.toContain('2027-03-26')
+  expect(calendarDay('US-RRP','2027-07-05')).toBe('closed')
+  expect(dailyContinuity('US-RRP',['2027-07-02','2027-07-06'])).toBe('calendar_checked')
+  for (const dates of [['2027-03-25','2027-03-29'],['2027-03-25','2027-03-26','2027-03-29']]) {
+    expect(dailyContinuity('US-RRP',dates)).toBe('observed_only')
+  }
+  expect(dailyContinuity('US-RRP',['2027-03-25','2027-03-30'])).toBe('incomplete_window')
+  expect(dailyContinuity('US-RRP',['2027-03-25','2027-03-27','2027-03-29'])).toBe('incomplete_window')
 })
 
 it('校验各年日历合计与跨年营业日，无机器时区依赖', () => {

@@ -184,3 +184,31 @@ it('12 月 PMI 窗口共用同一份模拟原稿，三项比较、发现时差�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+it('cts4 到期采集后只读保存 5 项 PMI 与三个预期差，查看和重复触发不请求来源', async () => {
+  const { runRelease, showRelease } = await import('../../scripts/phase-3/release-checks.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'scheduled-pmi-'))
+  const db = openWriter(join(dir,'resident.sqlite'))
+  vi.useFakeTimers({toFake:['Date']}).setSystemTime('2026-12-31T01:40:00Z')
+  try {
+    initializeCatalog(db)
+    importPreview(db, snapshot)
+    const article = pmiFixture().replaceAll('11月','12月').replaceAll('10月','11月')
+      .replaceAll('2026/11/30','2026/12/31')
+    const directory = '<a href="./202612/t20261231_1234567.html">2026年12月中国采购经理指数运行情况</a>'
+    const request = vi.fn<typeof fetch>(async url => response(String(url).endsWith('/zxfb/') ? directory : article))
+    await runRelease(dir, 'CN-PMI', request)
+    const checked = showRelease(dir,'CN-PMI')
+    expect(checked).toMatchObject({status:'ok', family:'CN-PMI', verification:{state:'original'},
+      pmi:{ primary:{value:49.45,institutions:4}, inDisagreementRange:true,
+        differences:{wind:{points:-0.05},calendar:{points:-0.1},macro:{points:0.1}} } })
+    expect(checked.actual).toHaveLength(5)
+    expect(await runRelease(dir,'CN-PMI',request)).toEqual(checked)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(db.prepare("SELECT count(*) n FROM jobs WHERE kind='verify'").get()?.n).toBe(1)
+  } finally {
+    db.close()
+    vi.useRealTimers()
+    rmSync(dir,{recursive:true,force:true})
+  }
+})

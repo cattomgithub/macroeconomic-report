@@ -42,7 +42,7 @@ export function historyCoverage(result: ReturnType<typeof historyAudit>) {
 if (import.meta.main) {
   const [path,from,to,asOf] = process.argv.slice(2)
   if (!path || !from || !to || !asOf || process.argv.length!==6) throw Error('expected_db_from_to_asof')
-  const db=openReader(path)
+  const db=openReader(path, 'report')
   try {
     db.exec('BEGIN')
     process.stdout.write(historyCoverage(historyAudit(db,from,to,asOf)))

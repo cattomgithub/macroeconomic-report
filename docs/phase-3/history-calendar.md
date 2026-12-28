@@ -1,8 +1,23 @@
-# P3 交易日历与历史窗口
+# P3 交易日历与历史窗口、P4 跨年核验
 
-2026 年 12 月 28 日核对。[日历](../../server/collection/historyCalendar.ts)以来源当地的报价或操作日期为键。`expected` 表示该日按已核日历应有观测，`closed` 表示周末或该来源明确停报，`unknown` 表示年份或品种未核。日历仅用于检查日期，实际收到的原稿、采集时间和可知截点仍决定某个值能否使用。查询历史窗口时不倒填日历对应的值。
+2026 年 12 月 28 日核对。[日历](../../server/collection/historyCalendar.ts)以来源当地的报价或操作日期为键。`expected` 表示该日按已核日历应有观测，`closed` 表示周末或该来源按计划停报，`unknown` 表示年份、品种或个别日期待核。日历仅用于检查日期，实际收到的原稿、采集时间和可知截点仍决定某个值能否使用。查询历史窗口时不倒填日历对应的值。
 
-## 规则与来源
+## P4 跨年核验
+
+下表为截至 **2027 年 12 月 31 日** 的排期。日数只计 2027 自然年，代表按规则应核对的日期，不计入已有的历史观测。临时变更以各机构公告为准。2028 年起暂记 `unknown`。
+
+| 适用序列 | 2027 年应核对日数 | 规则与依据 |
+| --- | ---: | --- |
+| 美国财政部名义与实际收益率 | 各 249 | 依据 SIFMA [2026 年 12 月 17 日公告](https://www.sifma.org/news/press-releases/sifma-issues-2027-and-2028-fixed-income-recommendations-for-full-early-holiday-closes-in-the-u-s-u-k-and-japan)及[美国固收年表的 2027 栏](https://www.sifma.org/resources/guides-playbooks/holiday-schedule)。3 月 26 日、6 月 18 日、7 月 5 日和 12 月 24 日均为建议全天休市日。3 月 25 日、5 月 28 日、7 月 2 日、11 月 26 日、12 月 23 日及 31 日为建议提前收盘日，仍核报价 |
+| 纽约联储隔夜逆回购 | 249，另有 3 日待核 | 按[交易台常规操作安排](https://www.newyorkfed.org/markets/rrp_faq)和[纽约联储 2027 年休假表](https://www.newyorkfed.org/aboutthefed/holiday_schedule.html)，排除周末与 9 个工作日假期，包含 7 月 5 日补休。另有 3 个工作日暂不判断，见下文 |
+| ECB 美元与日元参考汇率 | 各 258 | 依据[参考汇率发布时间说明](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)与 [ECB 2027 年表](https://www.ecb.europa.eu/ecb/contacts/working-hours/html/index.en.html)，仅扣除带星号的 TARGET 关闭日和周末。12 月 24 日及 31 日仍检查报价 |
+| 瑞典央行 SWEA 的德、法 10 年期国债收益率 | 各 253 | 按[瑞典央行的国际市场利率口径](https://www.riksbank.se/en-gb/statistics/interest-rates-and-exchange-rates/explanations--interest-rates-and-exchange-rates/international-market-rates/)核对[瑞典银行业协会 2027 年表](https://www.financesweden.se/for-bankkunder/oevriga-fragor/bankfria-helgdagar-2026-och-2027/)。1 月 6 日、5 月 6 日与 6 月 25 日为瑞典银行假日，意大利现金债和 ECB 汇率仍按各自日历检查 |
+| 意大利央行 BMK0200 | 256 | 按 [MTS 2027 年现金市场日历第 2 页](https://static-prod.mtsmarkets.com/public/2026-12/14%20countries%20Trading-Settlement-Calendar-2027_Calendar_MTS-Cash-Markets.pdf#page=2)的交易栏，1 月 1 日、3 月 26 日及 29 日休市，12 月 24 日及 31 日仅结算。仍在月末之后核查 |
+| 日本财务省 10 年与 30 年收益率 | 各 244 | 沿用已核的[日本国立天文台 2027 年表](https://eco2.mtk.nao.ac.jp/koyomi/yoko/2027/rekiyou271.html)和下文银行营业日规则 |
+
+**纽约联储的三个待核日**为 2027 年 3 月 26 日、6 月 18 日、12 月 24 日。SIFMA 建议全天休市，但纽约联储休假表未在这三天安排闭行。核对时尚未查到当年的交易台特别安排。以往[耶稣受难日操作通知](https://www.newyorkfed.org/markets/opolicy/operating_policy_260312)也显示，交易台是否安排操作需单独确认。这三日计入 `unknownDays`，有无观测均不据此判为缺报或假日冲突。跨越待核日的窗口标记为 `observed_only`。若同一窗口还缺少已核的操作日，或出现已核停做日的观测，仍返回 `incomplete_window`。
+
+## 历史规则与来源
 
 | 适用序列 | 年份 | 依据及特殊日期 |
 | --- | --- | --- |
@@ -44,7 +59,7 @@
 
 ## 欧洲国债报价和交易日
 
-本次复核期从 2024 年开始，早于 2024 年及晚于 2026 年的日历返回 `unknown`。两类日历独立于 ECB 参考汇率，也不将报价日期当作对外发布时刻。
+本次历史复核期从 2024 年开始，2027 年排期见上文。早于 2024 年及晚于 2027 年的日历返回 `unknown`。两类日历独立于 ECB 参考汇率，也不将报价日期当作对外发布时刻。
 
 | 观测来源 | 2024 年实有 / 应有 | 2025 年实有 / 应有 | 2026 年实有 / 应有 | 2026 年截止 |
 | --- | ---: | ---: | ---: | --- |

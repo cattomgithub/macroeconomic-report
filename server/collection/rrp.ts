@@ -39,12 +39,14 @@ export async function fetchRrp(month: string, request: typeof fetch = fetch): Pr
   const res = await request(source, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
     .catch(() => { throw new Error('read_failed') })
   if (!res.ok) throw new Error('http_' + res.status)
+  const limit = 524_288
+  if (res.status !== 200 || !/^application\/json\b/i.test(res.headers.get('content-type') ?? '')
+    || Number(res.headers.get('content-length')) > limit) throw new Error('check_manually')
+  const raw = await res.text().catch(() => { throw new Error('read_failed') })
+  if (raw.length > limit) throw new Error('check_manually')
   const at = new Date().toISOString()
   const today = localDate(zone, at)
   try {
-    if (res.status !== 200 || !/^application\/json\b/i.test(res.headers.get('content-type') ?? '')) throw Error()
-    const raw = await res.text()
-    if (raw.length > 524288) throw Error()
     const rows = JSON.parse(raw).repo.operations
     if (!Array.isArray(rows)) throw Error()
     const days = new Map<string, Release>()

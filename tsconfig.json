@@ -11,11 +11,13 @@
     "checkJs": false,
     "resolveJsonModule": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"]
   },
   "include": [
     "server/**/*.ts", "scripts/phase-5/**/*.ts", "tests/**/*.ts", "scripts/phase-3/launchagent.ts",
     "scripts/phase-3/verify-migration.ts", "scripts/phase-3/audit-agent.ts", "scripts/phase-3/overnight.ts",
-    "scripts/phase-3/release-checks.ts"
+    "scripts/phase-3/release-checks.ts", "scripts/phase-6/**/*.ts", "web/**/*", "e2e/**/*.ts",
+    "playwright.config.ts", "vite.config.ts"
   ]
 }

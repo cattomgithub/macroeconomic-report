@@ -20,6 +20,7 @@ import { evidenceAt } from './collection/evidence.ts'
 import { agenda, monitorStatus, readEvent } from './monitor/reading.ts'
 import { listEditions } from './monitor/editions.ts'
 import { listFlashes } from './monitor/flashes.ts'
+import { readerRoutes } from './reader/routes.ts'
 
 type Period = { period: string }
 type Cutoff = { asOf?: string }
@@ -43,10 +44,14 @@ export function buildApi(path: string) {
   app.addHook('onClose', async () => db.close())
   app.addHook('onRequest', async (_req, reply) => {
     reply.header('Cache-Control', 'no-store')
+    reply.header('Referrer-Policy', 'no-referrer')
+    reply.header('X-Content-Type-Options', 'nosniff')
+    reply.header('Cross-Origin-Resource-Policy', 'same-origin')
     reply.header('X-Report-Dataset', mode)
   })
   app.setErrorHandler((_error, _request, reply) => reply.code(500).send({ error: 'read_failed' }))
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }))
+  readerRoutes(app, db)
 
   for (const [route, read] of Object.entries({ calendar: agenda, editions: listEditions, flashes: listFlashes })) {
     app.get<{ Querystring: Cutoff }>('/api/' + route, ({ query }, reply) => {

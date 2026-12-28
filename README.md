@@ -1,6 +1,18 @@
 # macroeconomic-report
 Macroeconomic Report
 
+## 第六阶段
+
+**[私有阅读网站](docs/phase-6/README.md)** 提供市场概览、五类报告、经济日历、历史数据、观点复盘和只读任务状态。下列命令在一个新回放库演示完整流程。已有同名文件时可跳过第二条，初始化不会覆盖文件。
+
+```sh
+npm run build
+npm run reader:sample -- .local/phase6.sqlite
+npm start -- .local/phase6.sqlite
+```
+
+打开[本机首页](http://127.0.0.1:3100/)。回放的市场时点、撰稿与审阅均为测试场景。服务只监听本机，网页不会触发采集、重新研究或模型调用。见[浏览器和 WCAG 验收记录](docs/phase-6/verification.md)。Mac mini 私网部署属于第八阶段。
+
 ## 第五阶段
 
 **[五类报告与双模型独立审阅](docs/phase-5/README.md)** 提供日报、周报、月报、季报和事件点评。研究进程固定可用资料，Gemini 撰稿，Codex 独立审阅。正式任务每篇每款模型上限 3 次，通过即停。第三次有效审阅后仍未通过的正文附保留意见展示，关键事实未核实时显著标明，不占正式版号。超时和来源冲突不会公开未审正文。[验收记录](docs/phase-5/verification.md)列出 cts4 上的真实模型回放、各类稿件结果和实际部署状态。

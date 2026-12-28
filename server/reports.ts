@@ -117,9 +117,13 @@ export function reservedRows(db: DatabaseSync, asOf: string, id?: string) {
     .all({id: id ?? null, at: instant(asOf), clock: Date.parse(asOf)})
 }
 
+export function reviewWarning(verdict: unknown) {
+  return verdict === 'blocked' ? '附保留意见 · 关键事实未核实' : '附保留意见 · 未通过独立审阅'
+}
+
 function reservation(row: Record<string, unknown>) {
   const { checks, findings } = JSON.parse(String(row.findings))
-  const warning = row.verdict === 'blocked' ? '附保留意见 · 关键事实未核实' : '附保留意见 · 未通过独立审阅'
+  const warning = reviewWarning(row.verdict)
   return { warning, verdict: row.verdict, checks, findings, rounds: 3 }
 }
 

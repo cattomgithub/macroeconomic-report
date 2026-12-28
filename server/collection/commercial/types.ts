@@ -5,6 +5,12 @@ export const outcomes = ['ok', 'partial', 'empty', 'auth', 'permission', 'rate_l
 export type Outcome = typeof outcomes[number]
 
 // Only projections of what could be verified. No raw prices, news bodies or result payloads.
+export type CheckDay = {
+  day: string
+  comparison?: 'equal' | 'different' | 'missing_local' | 'missing_vendor'
+  referenceId?: number
+  sameAtTwoDecimals?: boolean
+}
 export type Check = {
   metric: string
   symbol: string
@@ -16,6 +22,7 @@ export type Check = {
   delay?: 'unknown' | 'delayed' | 'realtime'
   state?: string
   note?: string
+  points?: CheckDay[]
 }
 export type Lead = {
   kind: 'topic' | 'article' | 'flash'

@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { dataset, transaction } from '../../db.ts'
-import { instant, validPeriod } from '../../data/store.ts'
+import { instant, observationAt, validPeriod } from '../../data/store.ts'
 import { appendEdition } from '../pipeline.ts'
 import type { IndexBatch } from './fuyao.ts'
-import { equitySymbols, indexLocator, indexUrl } from './indices.ts'
+import { equitySymbols, indexIndicators, indexLocator, indexUrl } from './indices.ts'
 import { leadLabel, validEtfirst } from './etfirst.ts'
-import { validWind, validWindCheck } from './wind.ts'
+import { validWind, validWindCheck, windSeriesCount } from './wind.ts'
 import { validFutuCheck } from './futu.ts'
-import { outcomes, providers, type Receipt } from './types.ts'
+import { outcomes, providers, type Check, type Receipt } from './types.ts'
 
 export type Batch = IndexBatch | { receipt: Receipt, rows?: never, days?: never }
 
@@ -24,8 +24,50 @@ function fingerprint({ receipt, days, rows }: Batch) {
   const columns = ['provider','action','receivedAt','outcome','calls','checks','leads','metric','symbol',
     'kind','count','first','last','at','state','note','delay','id','title','origin','listedAt','createdAt',
     'modifiedAt','anomalyAt','tradeDate','family','period','vintage','sourceId','url','locator','zone',
-    'plannedAt','releasedAt','firstSeenAt','knownAt','timeBasis','observations','indicatorId','value','previous','before']
+    'plannedAt','releasedAt','firstSeenAt','knownAt','timeBasis','observations','indicatorId','value','previous','before',
+    'points','day','comparison','referenceId','sameAtTwoDecimals']
   return createHash('sha256').update(JSON.stringify([receipt, days, rows], columns)).digest('hex')
+}
+
+// Validate before computing the replay fingerprint. Neither a new receipt nor
+// a replay can smuggle vendor fields into the identity of a comparison.
+function validateWindDays(db: DatabaseSync, c: Check, r: Receipt, from: string, to: string) {
+  requireValid(Object.keys(c).every(k => ['metric','symbol','kind','count','first','last','delay','note','points'].includes(k)))
+  if (c.points === undefined) {
+    // Old receipts carry the verified range only.
+    requireValid(c.first && c.last && c.first >= from && c.last <= to)
+    return
+  }
+  const points = c.points
+  requireValid(Array.isArray(points) && points.length > 0 && points.length <= 7)
+  // A direct adapter call without a reference can verify availability only.
+  // Unlike a comparison receipt, it cannot assert any match or attach a version.
+  const compare = indexIndicators.some(i => i.id === c.metric) && c.note !== 'close_time_unverified'
+  for (const [i, point] of points.entries()) {
+    requireValid(point && Object.keys(point).every(k => ['day','comparison','referenceId','sameAtTwoDecimals'].includes(k)) &&
+      date(point.day) && point.day >= from && point.day <= to && (!i || points[i-1].day < point.day))
+    requireValid(point.sameAtTwoDecimals === undefined ||
+      (point.comparison === 'different' && typeof point.sameAtTwoDecimals === 'boolean'))
+    if (!compare) requireValid(point.comparison === undefined && point.referenceId === undefined)
+    else if (point.comparison !== 'equal' && !point.sameAtTwoDecimals) requireValid(r.outcome === 'partial')
+  }
+  const sampled = points.filter(p => p.comparison !== 'missing_vendor')
+  requireValid(c.count === sampled.length && c.first === sampled[0]?.day && c.last === sampled.at(-1)?.day)
+  if (!compare) return
+
+  // Include every local day in the requested interval, even if a supplier
+  // omitted a bar. Bind comparisons to the version available at capture.
+  for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) {
+    const day = new Date(t).toISOString().slice(0,10)
+    const point = points.find(p => p.day === day)
+    const fact = observationAt(db, c.metric, day, r.receivedAt)
+    if (fact) {
+      requireValid(fact.release.sourceId === 'fuyao' && point?.referenceId === fact.observation.id &&
+        (point.comparison === 'equal' || point.comparison === 'different' || point.comparison === 'missing_vendor'))
+    } else if (point) {
+      requireValid(point.comparison === 'missing_local' && point.referenceId === undefined)
+    }
+  }
 }
 
 // Numeric vendor data has exactly one path to observations. Match the verified
@@ -78,15 +120,27 @@ export function archiveBatch(db: DatabaseSync, batch: Batch) {
     /^[a-z][a-z0-9:._-]{0,95}$/.test(r.action) && instant(r.receivedAt) <= new Date().toISOString() &&
     Number.isInteger(r.calls) && r.calls >= 0 && r.calls <= (r.provider === 'fuyao' ? 2 : 1))
   requireValid(r.provider === 'etfirst' ? !checks.length && leads.length <= 20 : !leads.length && checks.length <= 10)
-  const [action, target, end] = r.action.split(':')
+  const [action, target, end, group] = r.action.split(':')
   if (r.provider === 'etfirst') requireValid(validEtfirst(r.action.split(':')))
-  if (r.provider === 'wind') requireValid(validWind(r.action.split(':')) && end < r.receivedAt.slice(0, 10))
+  if (r.provider === 'wind') {
+    requireValid(validWind(r.action.split(':')) && end < r.receivedAt.slice(0, 10) &&
+      Object.keys(r).every(k => ['provider','action','receivedAt','outcome','calls','checks','leads'].includes(k)))
+    if (checks.length) requireValid(r.calls === 1 && ['ok','partial'].includes(r.outcome))
+    if (r.outcome === 'ok') requireValid(checks.length === windSeriesCount(action,group) &&
+      checks.every(c => c.count > 0 && c.note !== 'sample_differs_from_local_closes'))
+  } else requireValid(checks.every(c => c.points === undefined))
   if (r.provider === 'futu') requireValid(['state','daily','snapshot','permission'].includes(action))
   const localDay = new Date(Date.parse(r.receivedAt) + 9 * 3600000).toISOString().slice(0,10)
   const numeric = r.provider === 'fuyao' && ['ok', 'empty', 'partial'].includes(r.outcome)
   if (!numeric) requireValid(!batch.rows?.length && !batch.days?.length)
   if (r.outcome === 'ok' || r.outcome === 'partial') requireValid(r.calls && (checks.length || leads.length))
   return transaction(db, () => {
+    if (r.provider === 'wind') {
+      for (const c of checks) {
+        validateWindDays(db, c, r, target, end)
+        requireValid(validWindCheck(c, group, action))
+      }
+    }
     const key = [r.provider, r.action, r.receivedAt] as const
     const digest = fingerprint(batch)
     const old = db.prepare('SELECT id, fingerprint FROM commercial_receipts WHERE provider=? AND action=? AND received_at=?').get(...key)
@@ -98,20 +152,22 @@ export function archiveBatch(db: DatabaseSync, batch: Batch) {
       (provider,action,received_at,outcome,calls,fingerprint) VALUES (?,?,?,?,?,?)`).run(...key, r.outcome, r.calls, digest).lastInsertRowid)
     const addCheck = db.prepare(`INSERT INTO commercial_checks
       (receipt_id,metric,symbol,kind,samples,first_day,last_day,quote_time,delay,state,note) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    const addDay = db.prepare(`INSERT INTO commercial_check_days
+      (receipt_id,metric,day,comparison,reference_id,same_at_two_decimals) VALUES (?,?,?,?,?,?)`)
     for (const c of checks) {
       requireValid(/^[a-z][a-z0-9_.]{1,48}$/.test(c.metric) && /^[A-Z0-9.]{1,20}$/.test(c.symbol) &&
         Number.isInteger(c.count) && c.count >= 0 && c.count <= 7 && (!c.at || instant(c.at) <= r.receivedAt) &&
         (!c.state || /^[A-Z0-9_]{1,32}$/.test(c.state)) && (!c.note || /^[a-z_]{1,64}$/.test(c.note)) &&
         ((!c.first && !c.last) || (c.first && c.last && date(c.first) && date(c.last) && c.first <= c.last &&
           c.last <= localDay && c.count > 0 && c.count <= 1 + (Date.parse(c.last) - Date.parse(c.first)) / 86400000)))
-      if (r.provider === 'wind') requireValid(validWindCheck(c) && c.first && c.last && c.first >= target &&
-        c.last <= end && !c.state && !c.at)
       if (r.provider === 'futu') requireValid(validFutuCheck(c,action,[target ?? c.metric],r.receivedAt))
       if (r.provider === 'fuyao') requireValid(c.kind === 'daily' && Object.entries(equitySymbols)
         .some(([symbol,id]) => c.symbol === symbol && c.metric === id) && !c.state && !c.at &&
         ['calendar_matched','missing_sessions','missing_symbol'].includes(c.note ?? ''))
       addCheck.run(id, c.metric, c.symbol, c.kind, c.count, c.first ?? null, c.last ?? null,
         c.at ?? null, c.delay ?? null, c.state ?? null, c.note ?? null)
+      for (const p of c.points ?? []) addDay.run(id, c.metric, p.day, p.comparison ?? null, p.referenceId ?? null,
+        p.sameAtTwoDecimals === undefined ? null : Number(p.sameAtTwoDecimals))
     }
     const addLead = db.prepare(`INSERT INTO commercial_leads
       (receipt_id,kind,item_id,title,origin,listed_at,created_at,modified_at,anomaly_at,trade_date)

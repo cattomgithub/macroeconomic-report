@@ -6,7 +6,7 @@ import { dataset, openReader, openWriter } from './db.ts'
 import { replay } from './replay.ts'
 import { initializeCatalog } from './collection/catalog.ts'
 import { collectCommercial, validRequest } from './collection/commercial/run.ts'
-import { channelStatus, marketDay, newsLeads } from './collection/commercial/review.ts'
+import { channelStatus, marketChecks, marketDay, newsLeads } from './collection/commercial/review.ts'
 import { parseCpi } from './collection/cpi.ts'
 import { coverage, matrix, summarize } from './collection/coverage.ts'
 import { calculate } from './collection/derived.ts'
@@ -42,7 +42,7 @@ const usage = 'npm run collect -- demo [DB] | coverage | quality DB | derive DB 
   + 'backfill DB FEED FROM [TO] | cpi[-file] DB DATE PERIOD | nfp[-file] DB DATE PERIOD | once DB | watch DB | '
   + 'calendar | bls-pending DB | window DB FAMILY PERIOD | notices DB | today DB overnight | jec-file DB PERIOD | jec-pdf DB cpi|nfp PERIOD | '
   + 'snapshot DB FILE | survey DB FILE | commercial DB PROVIDER ACTION... | '
-  + 'channels DB [AS_OF] | leads DB [AS_OF] | market DB DATE [AS_OF]'
+  + 'channels DB [AS_OF] | leads DB [AS_OF] | market DB DATE [AS_OF] | market-checks DB FROM TO [AS_OF]'
 
 async function main() {
   const [action, file, ...args] = process.argv.slice(2)
@@ -65,13 +65,14 @@ async function main() {
       return
     } finally { db.close() }
   }
-  if (action === 'channels' || action === 'leads' || action === 'market') {
-    const offset = action === 'market' ? 1 : 0
+  if (action === 'channels' || action === 'leads' || action === 'market' || action === 'market-checks') {
+    const offset = action === 'market-checks' ? 2 : action === 'market' ? 1 : 0
     if (args.length < offset || args.length > offset + 1) throw new Error(usage)
     const asOf = args[offset] ?? new Date().toISOString()
     const db = openReader(file)
     try {
       db.exec('BEGIN')
+      if (action === 'market-checks') return print(marketChecks(db,args[0],args[1],asOf))
       return print(action === 'channels' ? channelStatus(db, asOf)
         : action === 'leads' ? newsLeads(db, asOf) : marketDay(db, args[0], asOf, true))
     } finally { db.close() }

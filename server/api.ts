@@ -7,7 +7,7 @@ import { indicators, releases } from './data/tables.ts'
 import { getJob } from './jobs.ts'
 import { listReports, readReport } from './reports.ts'
 import { coverage, matrix, summarize } from './collection/coverage.ts'
-import { channelStatus, localMetric, marketDay } from './collection/commercial/review.ts'
+import { channelStatus, localMetric, marketChecks, marketDay, validReviewRange } from './collection/commercial/review.ts'
 import { calculate } from './collection/derived.ts'
 import { recentQuality } from './collection/pipeline.ts'
 import { previewAt } from './collection/previews.ts'
@@ -78,6 +78,14 @@ export function buildApi(path: string) {
     }
     db.exec('BEGIN')
     try { return { dataset: mode, ...marketDay(db, query.period, asOf) } } finally { db.exec('ROLLBACK') }
+  })
+  app.get<{ Querystring: Cutoff & { from: string, to: string } }>('/api/market-checks', ({ query }, reply) => {
+    const asOf = cutoff(query.asOf)
+    if (!asOf || !validReviewRange(query.from,query.to)) {
+      return reply.code(400).send({ error: 'invalid_range_or_cutoff' })
+    }
+    db.exec('BEGIN')
+    try { return { dataset: mode, ...marketChecks(db,query.from,query.to,asOf) } } finally { db.exec('ROLLBACK') }
   })
   app.get<{ Params: { metric: string }, Querystring: Period & Cutoff & { window?: string } }>(
     '/api/derived/:metric', ({ params, query }, reply) => {

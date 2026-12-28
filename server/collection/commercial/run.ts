@@ -18,10 +18,10 @@ export function validRequest(provider: string, args: string[]): provider is Prov
 
 // Deliberately separate from the public feed scheduler. One explicit operation,
 // no retry, no automatic fallback to another account.
-async function read(db: DatabaseSync, provider: Provider, args: string[], asOf: string): Promise<Batch> {
+async function read(db: DatabaseSync, provider: Provider, args: string[]): Promise<Batch> {
   if (provider === 'fuyao') return readFuyao(args)
   if (provider === 'wind') return { receipt: await readWind(args, undefined,
-    (id, period) => observationAt(db, id, period, asOf)?.observation.value) }
+    (id, period, asOf) => observationAt(db, id, period, asOf)?.observation) }
   return { receipt: await (provider === 'futu' ? readFutu : readEtfirst)(args) }
 }
 
@@ -76,7 +76,7 @@ export async function collectCommercial(db: DatabaseSync, provider: Provider, ar
   }
   let attempted: Batch | undefined
   try {
-    const batch = await reader(db, provider, args, start.toISOString())
+    const batch = await reader(db, provider, args)
     const { receipt } = batch
     if (receipt.provider !== provider) throw new Error('wrong_provider')
     attempted = batch

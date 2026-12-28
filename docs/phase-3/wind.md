@@ -1,8 +1,8 @@
-# Wind Alice 跨资产日频核验
+# Wind Alice 跨资产核验
 
-[适配器](../../server/collection/commercial/wind.ts)通过已安装并配置的 [Wind 官方技能](https://github.com/Wind-Alice/AliceMarket/tree/main/skills/wind-mcp-skill)调用 `economic_get_indicator_series`。只保留指标、序列代码、样本数、首尾日期、核验限制和接收时刻。原始行情、响应正文、账户和错误详情均不写入采集库。使用范围见[第一阶段来源说明](../phase-1/sources.md)。[经济日历](../phase-1/wind-calendar.md)和[发布前预测](../phase-1/pmi-forecast.md)继续使用独立流程。
+[适配器](../../server/collection/commercial/wind.ts)通过已安装并配置的 [Wind 官方技能](https://github.com/Wind-Alice/AliceMarket/tree/main/skills/wind-mcp-skill)调用 `economic_get_indicator_series`。MOVE 单独使用 `securities_get_trend`。只保留指标、序列代码、样本数、已核日期、对照结论、本机观测引用、核验限制和接收时刻。原始行情、响应正文、账户和错误详情均不写入采集库。使用范围见[第一阶段来源说明](../phase-1/sources.md)。[经济日历](../phase-1/wind-calendar.md)和[发布前预测](../phase-1/pmi-forecast.md)继续使用独立流程。
 
-以下三条均会联网并可能消耗账号额度。只在新获授权后按需选一条执行。每次启动官方 CLI 一次，含首尾至多七个自然日，结束日期须早于当前 UTC 日期。缺省取十项跨资产序列，`market` 仅取波动率、外汇和铜四项，`equity` 取八项权益指数。没有自动重试、追加查询或后台轮询。
+以下命令均会联网并可能消耗账号额度。[P2 补充核验](p2-supplement.md)的 20 次授权已用完。只在新获授权后按需选一条执行。每次启动官方 CLI 一次，含首尾至多七个自然日，结束日期须早于当前 UTC 日期。缺省取十项跨资产序列，`market` 仅取波动率、外汇和铜四项，`equity` 取八项权益指数。没有自动重试、追加查询或后台轮询。
 
 ```sh
 node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-21 2026-12-23
@@ -10,7 +10,17 @@ node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-21 202
 node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-21 2026-12-23 equity
 ```
 
-## 映射及边界
+### 补充查询分组
+
+`cn` 仅查上证和沪深 300。`supplement` 一次请求 8 条 EDB 序列，也可用 `credit`、`shipping`、`commodities` 分别只查信用、航运或商品。MOVE 是独立的证券查询，不接收任意标的参数。每条命令只调用一次官方工具，不自动追取下一页。详见[补充序列映射](../../server/collection/commercial/windCatalog.ts)。
+
+```sh
+node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-21 2026-12-25 cn
+node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-17 2026-12-23 supplement
+node server/collect.ts commercial .local/observed.sqlite wind move 2026-12-17 2026-12-23
+```
+
+### 首批 12 项映射及边界
 
 数据来源于 Wind Alice 万得金融数据服务。以下为 2026 年 12 月 28 日核查的 EDB 日频元数据。序列名称、来源、频率及单位须与[映射表](../../server/collection/commercial/wind.ts)一致。铜另核美元币种。
 
@@ -33,9 +43,9 @@ node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-21 202
 
 `ok` 表示每个请求代码均有通过上述检查的样本。交易日连续性、实际收盘时刻、传输延迟和历史留存范围均须另核。EDB 的更新日期不能作为行情估值时刻。未标明的单位保持未知，不进行换算。该渠道的核验记录不进入原始观测、派生公式或正式研究指标直连统计。
 
-通过统一入口查询 `equity` 时，程序在内存对照同一交易日的上证和沪深 300 与请求开始前本机已核的同花顺收盘。只保留整条样本的核对结论。逐项数值完全相同标为 `sample_equals_local_closes`，任一不相同标为 `sample_differs_from_local_closes` 并记录 `different_index_closes`，缺少本机输入且未发现其他差异标为 `local_closes_incomplete`。保留原有同花顺版本，精度差异也交由复核。数值相同不能证明估值时刻相同。本次 Wind 额度在同花顺日线入库前已用完，该比较仅用合成数据测试。
+通过统一入口查询 `equity` 或 `cn` 时，程序在内存逐日对照 Wind 数据与回包时本机可知的同花顺版本。只对上证综指及沪深 300 额外比较各自四舍五入到小数点后两位的读数。按两位小数通过的比较仍保留严格差异。实质差异、缺少本机输入或缺少 Wind 数据分别处理，均不覆盖原价格。更正后的本机版本需重新核对。详见[精度和版本规则](p2-supplement.md)。
 
-## 本次实测
+## 首轮实测
 
 2026 年 12 月 28 日在开发机上使用 10 次授权查询，已停止。一次工具搜索、七次指标检索和两次批量取数均计入次数。指标检索中有一次超时、一次返回业务错误 422，分别缩小范围后继续。未取得实际扣费或积分账单。
 

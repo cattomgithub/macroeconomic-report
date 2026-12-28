@@ -9,7 +9,7 @@ export function inspect(db: DatabaseSync) {
   const tables = ['schema_migrations', 'sources', 'indicators', 'events', 'releases', 'observations',
     'forecasts', 'reports', 'drafts', 'parts', 'citations', 'reviews', 'publications', 'jobs', 'job_attempts',
     'collection_runs', 'quality_issues', 'derived_values', 'forecast_receipts', 'release_evidence',
-    'commercial_receipts', 'commercial_checks', 'commercial_leads', 'index_sessions']
+    'commercial_receipts', 'commercial_checks', 'commercial_check_days', 'commercial_leads', 'index_sessions']
   return {
     dataset: dataset(db),
     journal: db.prepare('PRAGMA journal_mode').get()?.journal_mode,

@@ -42,7 +42,8 @@ it('一次查询只发送白名单中的一组 EDB 代码，返回顺序不影�
   expect(result.checks?.map(c => c.metric)).toEqual(['metals.copper', 'fx.dxy', 'fx.usdcnh', 'vol.vix'])
   expect(result.checks?.[0].note).toBe('cash_settlement_time_unverified')
   expect(result.checks?.[3]).toEqual({ metric: 'vol.vix', symbol: 'G0003892', kind: 'series',
-    count: 2, first: '2024-02-27', last: '2024-02-29', delay: 'unknown', note: 'unit_and_time_unverified' })
+    count: 2, first: '2024-02-27', last: '2024-02-29', delay: 'unknown', note: 'unit_and_time_unverified',
+    points: [{day:'2024-02-27'},{day:'2024-02-29'}] })
   expect(JSON.stringify(result)).not.toMatch(/20240322|12345\.6789|23456\.789|do-not-log|value|summary/)
 })
 
@@ -124,16 +125,18 @@ it('网关成功时仍检查 Wind 业务错误，不使用错误体内的伪观�
   }
 })
 
-it('Wind 与本机收盘按日期逐一比对，只给出整组一致性，缺值和差异不得补入价格', async () => {
+it('Wind 与本机收盘按日期逐一比对，逐日保留核验结论，缺值和差异不得补入价格', async () => {
   const query = [...dates, 'equity']
   const rows = [{meta:{code:'M0020188',name:'上证综合指数',source:'上海证券交易所',freq:'日',unit:'点'},...values}]
-  const lookup = vi.fn((id:string,p:string) => id === 'equity.sse' ?
-    (p === '2024-02-29' ? values.value[0] : values.value[1]) : undefined)
+  const lookup = vi.fn((id:string,p:string) => id === 'equity.sse' && ['2024-02-27','2024-02-29'].includes(p) ?
+    {id: p.endsWith('29') ? 2 : 1, value: p.endsWith('29') ? values.value[0] : values.value[1]} : undefined)
   const result = await readWind(query,run(rows),lookup)
-  expect(lookup).toHaveBeenCalledTimes(2)
+  expect(lookup).toHaveBeenCalledTimes(14)
+  expect(result.checks![0].points).toEqual([{day:'2024-02-27',comparison:'equal',referenceId:1},
+    {day:'2024-02-29',comparison:'equal',referenceId:2}])
   expect(result.checks![0]).toMatchObject({note:'sample_equals_local_closes',first:'2024-02-27',last:'2024-02-29'})
   expect(JSON.stringify(result)).not.toMatch(/12345|23456|do-not-log/)
-  const different = await readWind(query,run(rows),()=>321)
+  const different = await readWind(query,run(rows),()=>({id:1,value:321}))
   expect(different.checks![0].note).toBe('sample_differs_from_local_closes')
   const missing = await readWind(query,run(rows),()=>undefined)
   expect(missing.checks![0].note).toBe('local_closes_incomplete')

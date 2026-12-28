@@ -3,7 +3,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { validPeriod } from '../../data/store.ts'
 import { indexIndicators } from './indices.ts'
-import type { Check, Outcome, Receipt } from './types.ts'
+import { checkId, details, move, supplementalSeries, type WindSeries as Series } from './windCatalog.ts'
+import type { Check, CheckDay, Outcome, Receipt } from './types.ts'
 
 // Only the installed official Wind Alice CLI handles authentication. This
 // adapter has no discovery, arbitrary-code lookup, pagination or retry path.
@@ -21,7 +22,6 @@ const runCli: Run = args => new Promise(resolve => {
 
 // EDB metadata observed on 2026-12-28. An absent unit is checked as such.
 // It gives no authority to convert the series or infer a valuation time.
-type Series = [metric: string, symbol: string, name: string, source: string, unit: string | null]
 const market: Series[] = [
   ['vol.vix', 'G0003892', '标准普尔500波动率指数(VIX)', '芝加哥期权交易所', null],
   ['fx.dxy', 'M0000271', '美元指数', '行情', '1973年3月=100'],
@@ -41,19 +41,77 @@ const equity: Series[] = [...overseas,
   ['equity.sse', 'M0020188', '上证综合指数', '上海证券交易所', '点'],
 ]
 
-const comparisonNotes = ['sample_equals_local_closes', 'sample_differs_from_local_closes', 'local_closes_incomplete']
-type LocalClose = (metric: string, period: string) => number | undefined
+const groups: Record<string, Series[]> = {
+  market, equity, cn: equity.filter(([id]) => indexIndicators.some(i => i.id === id)),
+  supplement: supplementalSeries,
+  credit: supplementalSeries.filter(([id]) => details.get(id)?.basis === 'credit'),
+  shipping: supplementalSeries.filter(([id]) => details.get(id)?.basis === 'shipping'),
+  commodities: supplementalSeries.filter(([id]) => ['active','continuous'].includes(details.get(id)!.basis)),
+}
+const requestedSeries = (group?: string) => group === undefined ? [...market, ...overseas] : groups[group]
+export const windSeriesCount = (action: string, group?: string) => action === 'move' ? 1 : requestedSeries(group).length
+type LocalClose = (metric: string, period: string) => { id: number, value: number } | undefined
+// Only for the two local indices. Preserve every strict mismatch.
+const twoDecimals = new Intl.NumberFormat('en-US', {
+  useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2, roundingMode: 'halfExpand',
+})
 
-export function validWindCheck(c: Check) {
-  return c.kind === 'series' && [...equity, ...market].some(([metric, code]) =>
-    c.metric === metric && c.symbol === code) && c.delay === 'unknown' &&
-    (['unit_and_time_unverified', 'cash_settlement_time_unverified', 'close_time_unverified'].includes(c.note ?? '') ||
-      (indexIndicators.some(i => i.id === c.metric) && comparisonNotes.includes(c.note ?? '')))
+function comparisonNote(points: CheckDay[]) {
+  if (points.some(p => p.comparison === 'different' && !p.sameAtTwoDecimals)) return 'sample_differs_from_local_closes'
+  if (points.some(p => p.comparison === 'missing_vendor')) return 'wind_closes_incomplete'
+  if (points.some(p => p.comparison === 'missing_local')) return 'local_closes_incomplete'
+  if (points.some(p => p.comparison === 'different')) return 'sample_matches_at_two_decimals'
+  return 'sample_equals_local_closes'
+}
+
+function compareCloses(metric: string, start: string, end: string, reference: LocalClose,
+  values: Map<string, number>) {
+  const points: CheckDay[] = []
+  for (let t = Date.parse(start); t <= Date.parse(end); t += 86400000) {
+    const day = new Date(t).toISOString().slice(0,10)
+    const local = reference(metric,day)
+    const value = values.get(day)
+    if (local) {
+      const comparison = value === undefined ? 'missing_vendor' : local.value === value ? 'equal' : 'different'
+      const point: CheckDay = { day, comparison, referenceId: local.id }
+      if (value !== undefined && comparison === 'different') {
+        point.sameAtTwoDecimals = twoDecimals.format(local.value) === twoDecimals.format(value)
+      }
+      points.push(point)
+    } else if (value !== undefined) points.push({ day, comparison: 'missing_local' })
+  }
+  return points
+}
+
+function noteFor(metric: string, unit: string | null) {
+  const detail = details.get(metric)
+  if (detail) return detail.note
+  return unit === null ? 'unit_and_time_unverified' :
+    metric === 'metals.copper' ? 'cash_settlement_time_unverified' : 'close_time_unverified'
+}
+
+export function validWindCheck(c: Check, group?: string, action = 'edb') {
+  if (action === 'move') return group === undefined && c.metric === checkId(move) && c.symbol === move.symbol &&
+    c.note === move.note && c.kind === 'series' && c.delay === 'unknown' && !!c.points
+  if (group !== undefined && !Object.hasOwn(groups,group)) return false
+  const entry = requestedSeries(group).find(([metric, code]) => c.metric === metric && c.symbol === code)
+  if (!entry || c.kind !== 'series' || c.delay !== 'unknown' ||
+    ((group === 'cn' || details.has(c.metric)) && !c.points)) return false
+  const local = indexIndicators.some(i => i.id === c.metric)
+  if (c.points?.some(p => p.comparison !== undefined)) {
+    // Earlier receipts retained strict differences even when rounded diagnostics matched.
+    const priorStrict = c.note === 'sample_differs_from_local_closes' && c.points.some(p => p.comparison === 'different')
+    return local && c.points.every(p => p.comparison !== undefined) && (priorStrict || c.note === comparisonNote(c.points))
+  }
+  if (local && !c.points && ['sample_equals_local_closes','sample_differs_from_local_closes','local_closes_incomplete']
+    .includes(c.note ?? '')) return true
+  return c.note === noteFor(c.metric, entry[4])
 }
 
 export function validWind(args: string[]) {
   const [action, start, end, group] = args
-  return action === 'edb' && (args.length === 3 || (args.length === 4 && ['market', 'equity'].includes(group)))
+  return ((action === 'edb' && (args.length === 3 || (args.length === 4 && Object.hasOwn(groups,group))))
+    || (action === 'move' && args.length === 3))
     && [start, end].every(s => validPeriod(s) && s.length === 10) && start <= end
     && end < new Date().toISOString().slice(0, 10) && Date.parse(end) - Date.parse(start) <= 6 * 86400000
 }
@@ -73,6 +131,30 @@ function failure(row: Row): Outcome {
   return 'failed'
 }
 
+function inspectMove(data: Row, start: string, end: string): Pick<Receipt, 'outcome' | 'checks'> {
+  if (data.windCode !== move.symbol || data.securityName !== move.name || data.hasMore !== false ||
+    !object(data.series) || !Array.isArray(data.dates)) return { outcome: 'invalid' }
+  const values = data.series['收盘价(元)']
+  if (!Array.isArray(values) || values.length !== data.dates.length || values.length > 8) return { outcome: 'invalid' }
+  const seen = new Set<string>()
+  for (const [i, stamp] of data.dates.entries()) {
+    if (typeof stamp !== 'string' || !/^\d{8}$/.test(stamp)) return { outcome: 'invalid' }
+    const day = stamp.slice(0,4) + '-' + stamp.slice(4,6) + '-' + stamp.slice(6)
+    if (!validPeriod(day) || day > end || seen.has(day)) return { outcome: 'invalid' }
+    // A non-trading start can cause the trend tool to prepend a prior bar.
+    if (day < start) continue
+    const raw = values[i]
+    const n = typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw
+    if (!Number.isFinite(n) || n <= 0) return { outcome: 'invalid' }
+    seen.add(day)
+  }
+  if (!seen.size) return { outcome: 'empty' }
+  const days = [...seen].sort()
+  return { outcome: 'ok', checks: [{ metric: checkId(move), symbol: move.symbol, kind: 'series',
+    count: days.length, first: days[0], last: days.at(-1), delay: 'unknown', note: move.note,
+    points: days.map(day => ({day})) }] }
+}
+
 function inspect(metrics: unknown, requested: Series[], start: string, end: string, reference?: LocalClose):
     Pick<Receipt, 'outcome' | 'checks'> {
   if (!Array.isArray(metrics) || metrics.length > requested.length) return { outcome: 'invalid' }
@@ -86,50 +168,68 @@ function inspect(metrics: unknown, requested: Series[], start: string, end: stri
     const [metric, symbol, name, source, unit] = entry
     seen.add(symbol)
     const { date, value } = row
-    if (meta.name !== name || meta.source !== source || meta.freq !== '日' || (meta.unit ?? null) !== unit
+    const detail = details.get(metric)
+    // Keep zero/negative energy settlements distinct from absent or non-numeric cells.
+    const signed = detail?.basis === 'credit' || detail?.target.startsWith('oil.') || detail?.target === 'gas.ttf'
+    if (meta.name !== name || meta.source !== source || meta.freq !== (detail?.frequency ?? '日') || (meta.unit ?? null) !== unit
+      || (detail?.currency && meta.currency !== detail.currency)
       || (metric === 'metals.copper' && meta.currency !== '美元')
       || !Array.isArray(date) || !Array.isArray(value) || date.length !== value.length || date.length > 7
-      || !value.every(n => Number.isFinite(n) && n > 0)
+      || !value.every(n => Number.isFinite(n) && (signed || n > 0))
       || !date.every(s => typeof s === 'string' && /^\d{8}$/.test(s)) || new Set(date).size !== date.length) {
       invalid = true
       continue
     }
-    if (!date.length) continue
     const days = date.map(s => s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6))
     if (days.some(day => !validPeriod(day) || day < start || day > end)) {
       invalid = true
       continue
     }
-    let note = unit === null ? 'unit_and_time_unverified' :
-      metric === 'metals.copper' ? 'cash_settlement_time_unverified' : 'close_time_unverified'
-    // Compare in vendor order before sorting dates. A difference (including rounding)
-    // calls for review. Never replace a local close, or infer simultaneous valuation.
+    let points: CheckDay[]
+    let note = noteFor(metric,unit)
     if (reference && indexIndicators.some(i => i.id === metric)) {
-      const local = days.map(d => reference(metric,d))
-      const different = local.some((n,i) => n !== undefined && n !== value[i])
-      note = different ? 'sample_differs_from_local_closes' :
-        local.includes(undefined) ? 'local_closes_incomplete' : 'sample_equals_local_closes'
+      // Include each locally known close, even when the supplier dropped a
+      // date. Keep only the comparison and pinned local version, never prices.
+      points = compareCloses(metric,start,end,reference,new Map(days.map((d,i) => [d,value[i]])))
+      note = comparisonNote(points)
+    } else {
+      points = days.toSorted().map(day => ({day}))
     }
+    if (!points.length) continue
     days.sort()
-    checks.push({ metric, symbol, kind: 'series', count: days.length, first: days[0], last: days.at(-1), delay: 'unknown', note })
+    checks.push({ metric, symbol, kind: 'series', count: days.length,
+      ...(days.length && { first: days[0], last: days.at(-1) }), delay: 'unknown', note, points })
+  }
+  // An omitted symbol must not leave an older successful comparison in force.
+  if (reference) {
+    for (const [metric,symbol] of requested) {
+      if (seen.has(symbol) || !indexIndicators.some(i => i.id === metric)) continue
+      const points = compareCloses(metric,start,end,reference,new Map())
+      if (points.length) checks.push({ metric, symbol, kind: 'series', count: 0, delay: 'unknown',
+        note: 'wind_closes_incomplete', points })
+    }
   }
   if (!checks.length) return { outcome: invalid ? 'invalid' : 'empty' }
-  const conflict = checks.some(c => c.note === 'sample_differs_from_local_closes')
-  return { outcome: checks.length === requested.length && !conflict ? 'ok' : 'partial', checks }
+  const incomplete = checks.some(c => c.points?.some(p => p.comparison && p.comparison !== 'equal' &&
+    !(p.comparison === 'different' && p.sameAtTwoDecimals === true)))
+  return { outcome: checks.length === requested.length && !incomplete ? 'ok' : 'partial', checks }
 }
 
-export async function readWind(args: string[], run: Run = runCli, reference?: LocalClose): Promise<Receipt> {
+export async function readWind(args: string[], run: Run = runCli,
+  reference?: (metric: string, period: string, asOf: string) => ReturnType<LocalClose>): Promise<Receipt> {
   const valid = validWind(args)
   const action = valid ? args.join(':') : 'invalid'
   const receipt = (outcome: Outcome, calls = 1): Receipt => ({
     provider: 'wind', action, receivedAt: new Date().toISOString(), outcome, calls,
   })
   if (!valid) return receipt('invalid', 0)
-  const [, startDate, endDate, group] = args
-  const requested = group === 'equity' ? equity : group === 'market' ? market : [...market, ...overseas]
-  const params = { metricCodes: requested.map(([, code]) => code), startDate, endDate }
+  const [method, startDate, endDate, group] = args
+  const requested = requestedSeries(group)
+  const tool = method === 'move' ? 'securities_get_trend' : 'economic_get_indicator_series'
+  const params = method === 'move' ? { windCode: move.symbol, startDate, endDate }
+    : { metricCodes: requested.map(([, code]) => code), startDate, endDate }
   try {
-    const result = await run(['scripts/cli.mjs', 'call', 'economic_get_indicator_series', JSON.stringify(params)])
+    const result = await run(['scripts/cli.mjs', 'call', tool, JSON.stringify(params)])
     if (result.code === 'ENOENT' || result.code === 'EACCES') return receipt('unavailable', 0)
     if (result.killed || result.code === 'ETIMEDOUT') return receipt('timeout')
     let data: unknown
@@ -137,7 +237,12 @@ export async function readWind(args: string[], run: Run = runCli, reference?: Lo
     if (!object(data)) return receipt('invalid')
     if (result.code !== 0 || data.ok === false || data.isError || data.error || data.code != null || data.errorCode != null
       || (data.status != null && data.status !== 200)) return receipt(failure(data))
-    return { ...receipt('ok'), ...inspect(data.metrics, requested, startDate, endDate, reference) }
+    // Use the same cutoff as the archive, including any local edition that
+    // arrived while the vendor call was in flight.
+    const captured = receipt('ok')
+    const lookup: LocalClose | undefined = reference && ((id,day) => reference(id,day,captured.receivedAt))
+    return { ...captured, ...(method === 'move' ? inspectMove(data, startDate, endDate) :
+      inspect(data.metrics, requested, startDate, endDate, lookup)) }
   } catch {
     return receipt('failed')
   }

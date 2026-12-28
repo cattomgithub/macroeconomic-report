@@ -2,6 +2,7 @@ import { sources } from '../data/dictionary.ts'
 import type { Indicator } from '../data/types.ts'
 import { catalog } from './catalog.ts'
 import { definitions } from './derived.ts'
+import { details as windChecks } from './commercial/windCatalog.ts'
 
 export const economies = ['美国', '中国', '欧元区', '日本'] as const
 export const dimensions = ['增长景气', '通胀', '就业与消费', '货币流动性', '财政信用', '外部贸易'] as const
@@ -275,7 +276,12 @@ const fx = group('全球', '外汇')
 const goods = group('全球', '商品与贵金属')
 const equity = group('全球', '权益')
 const market = licensed('Wind Alice、富途牛牛', '已核 Wind 日频和富途日线，估值时刻、延迟及留存权限待核')
-const indexSource = verified('同花顺金融数据 API', '12 月 21 至 25 日，日线收盘与交易日历逐日配对，仅供本机研究', true)
+const indexSource = verified('同花顺金融数据 API', '12 月 21 至 25 日逐日核对，Wind 与同花顺两位小数一致，原值精度有差异。仅本机留存同花顺收盘', true)
+function checkedSeries(target: string, source: string) {
+  const item = [...windChecks.values()].find(s => s.target === target)!
+  const scope = item.candidate ? '候选' : '仅核读取'
+  return licensed(source, 'Wind ' + item.symbol + '（' + scope + '）。' + item.limitation)
+}
 const ust = verified('美国财政部', '4 月交易日 CSV 与 XML 交叉核对通过', true)
 const ecb = verified('ECB', '日参考汇率实测，不能代表事件后分钟行情', true)
 const korea = '韩国关税厅'
@@ -291,9 +297,10 @@ const global: Row[] = [
   lead(93, 'in.pmi.manufacturing', '印度制造业 PMI', '月', '点', '制造业扩散指数', sp),
   lead(93, 'in.pmi.services', '印度服务业 PMI', '月', '点', '服务业扩散指数', sp),
   lead(94, 'tw.export_orders', '台湾外销订单', '月', '%', '美元金额同比，区别于已出口货物', '经济部门统计处'),
-  lead(95, 'shipping.bdi', 'BDI 干散货运价', '日', '点', '波罗的海干散货指数', licensed('Baltic Exchange')),
-  lead(95, 'shipping.scfi', 'SCFI 集装箱运价', '周', '点', '上海出口集装箱综合指数', licensed('上海航运交易所')),
-  lead(95, 'shipping.wci', 'Drewry 世界集装箱运价', '周', '美元/40 英尺箱', 'WCI 综合报价', licensed('Drewry')),
+  lead(95, 'shipping.bdi', 'BDI 干散货运价', '日', '点', '波罗的海干散货指数', checkedSeries('shipping.bdi','Baltic Exchange')),
+  lead(95, 'shipping.scfi', 'SCFI 集装箱运价', '周', '点', '上海出口集装箱综合指数',
+    checkedSeries('shipping.scfi','上海航运交易研究所（筹），此前为上海航运交易所')),
+  lead(95, 'shipping.wci', 'Drewry 世界集装箱运价', '周', '美元/40 英尺箱', 'WCI 综合报价', checkedSeries('shipping.wci','Drewry')),
   lead(96, 'policy.tariffs', '关税变更', '事件', '百分点', '分经济体和商品编码，记录公布与生效日',
     pending('各国海关、财政部门', '待建税目映射，区分从量税与从价税')),
   lead(96, 'policy.trade', '贸易摩擦政策', '事件', '事件', '区分发起调查、裁决和实施',
@@ -311,10 +318,11 @@ const global: Row[] = [
     verified('美国财政部、日本财务省', '4 月 10 日同日报价复算为 187.1 bp，两地收盘时刻不同')),
   calculation(rates, 24, 'us.net_liquidity', '美元净流动性代理', '周',
     verified('美联储、纽约联储', '按 4 月 8 日三项输入复算，代理值不等于银行准备金')),
-  rates(104, 'us.hy.oas', '美国高收益债利差', '日', '基点', '期权调整利差，核定指数范围', licensed('ICE BofA')),
+  rates(104, 'us.hy.oas', '美国高收益债利差', '日', '基点', '美国高收益债综合指数期权调整利差，待核 H0A0 Govt OAS',
+    checkedSeries('us.hy.oas','ICE BofA')),
   vol(105, 'vol.vix', 'VIX', '日', '点', '股票隐含波动率指数收盘',
     licensed('Cboe，经 Wind Alice、富途牛牛', '均核到日频样本，Wind 单位、收盘时刻及留存权限待核')),
-  vol(105, 'vol.move', 'MOVE', '日', '点', '美债隐含波动率指数收盘', licensed('ICE')),
+  vol(105, 'vol.move', 'MOVE', '日', '点', '美债隐含波动率指数收盘', checkedSeries('vol.move','ICE')),
   fx(106, 'fx.dxy', '美元指数 DXY', '日', '点', '美元指数收盘，区别于贸易加权美元',
     licensed('Wind Alice', '已核日频样本，ICE 收盘口径及留存权限待核'), 'B'),
   fx(106, 'fx.usdcnh', 'USD/CNH', '日', '离岸人民币/美元', '离岸人民币即期，同一报价时点',
@@ -323,16 +331,17 @@ const global: Row[] = [
   listed(null, 'fx.eurjpy', ecb, fx),
   calculation(fx, 106, 'fx.usdjpy', 'USD/JPY', '日',
     verified('ECB 同日参考汇率', '4 月 10 日交叉计算，约 159.1922 日元兑 1 美元'), 'B'),
-  goods(107, 'oil.brent', '布伦特原油', '日', '美元/桶', '近月合约结算，标记换月', licensed('ICE'), 'B'),
-  goods(107, 'oil.wti', 'WTI 原油', '日', '美元/桶', '近月合约结算，标记换月', licensed('CME NYMEX'), 'B'),
+  goods(107, 'oil.brent', '布伦特原油', '日', '美元/桶', '近月合约结算，标记换月', checkedSeries('oil.brent','ICE'), 'B'),
+  goods(107, 'oil.wti', 'WTI 原油', '日', '美元/桶', '近月合约结算，标记换月', checkedSeries('oil.wti','CME NYMEX'), 'B'),
   goods(108, 'metals.copper', 'LME 铜', '日', '美元/吨', '现货官方价，区分三月期铜',
     licensed('LME，经 Wind Alice', '核到现货结算价，官方估值时刻与留存权限待核'), 'B'),
-  goods(108, 'metals.comex_copper', 'COMEX 铜', '日', '美分/磅', '近月结算价，另记换月与换算', licensed('CME COMEX'), 'B'),
+  goods(108, 'metals.comex_copper', 'COMEX 铜', '日', '美分/磅', '近月结算价，另记换月与换算',
+    checkedSeries('metals.comex_copper','CME COMEX'), 'B'),
   goods(109, 'metals.gold', '黄金', '日', '美元/金衡盎司', '伦敦下午定盘',
-    licensed('LBMA、IBA', '本次 Wind 搜索仅见上午定盘，下午定盘及留存权限待核'), 'B'),
-  goods(107, 'gas.ttf', '欧洲 TTF 天然气', '日', '欧元/兆瓦时', '近月合约结算，标记换月', licensed('ICE Endex'), 'B'),
+    licensed('LBMA、IBA', 'Wind EDB 仅见美元上午定盘，证券目录未确认下午场。留存权限待核'), 'B'),
+  goods(107, 'gas.ttf', '欧洲 TTF 天然气', '日', '欧元/兆瓦时', '近月合约结算，标记换月', checkedSeries('gas.ttf','ICE Endex'), 'B'),
   calculation(goods, null, 'metals.copper_gold', '铜金比', '日',
-    pending('LME 铜、伦敦黄金', '需同一估值时刻，待确认权限和可比输入'), 'B'),
+    pending('LME 铜、伦敦黄金', '严格公式要求同一估值时刻。伦敦同日可配对性另核，缺下午金价'), 'B'),
   ...[['sp500', '标普 500'], ['nasdaq', '纳斯达克综合指数'], ['hsi', '恒生指数']]
     .map(([id, name]) => equity(null, 'equity.' + id, name, '日', '点', '价格指数，当地收盘', market, 'B')),
   ...['equity.csi300','equity.sse'].map(id => listed(null, id, indexSource, equity)),

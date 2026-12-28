@@ -5,6 +5,8 @@ import { catalog } from '../../server/collection/catalog.ts'
 import { coverage, dimensions, economies, matrix, summarize } from '../../server/collection/coverage.ts'
 import { onlineSamples as online, replayOnly } from '../../server/collection/samples.ts'
 import { definitions } from '../../server/collection/derived.ts'
+import { equitySymbols } from '../../server/collection/commercial/indices.ts'
+import daily from '../../docs/phase-3/fuyao-receipt.json' with { type: 'json' }
 import { releases } from '../../server/data/fixtures.ts'
 import type { Release } from '../../server/data/types.ts'
 
@@ -43,9 +45,17 @@ it('四大经济体的六个维度均有原始目标，每格状态互斥且与�
 })
 
 it('只统计已实测的原始直连，历史原稿和派生公式不增加直连率', () => {
+  // Licensed closes stay in the private live DB. Only the receipt belongs in git.
+  expect(daily).toMatchObject({ provider: 'fuyao', outcome: 'ok', calls: 2 })
+  const commercial = daily.checks.map(c => {
+    expect(c).toEqual({ metric: equitySymbols[c.symbol as keyof typeof equitySymbols], symbol: c.symbol,
+      kind: 'daily', first: '2026-12-21', last: '2026-12-25', count: 5, note: 'calendar_matched' })
+    return c.metric
+  })
+  expect(new Set(commercial)).toEqual(new Set(Object.values(equitySymbols)))
   const verified = coverage.filter(row => row.status === '已验证' && row.kind === 'direct')
-  expect(new Set(verified.map(row => row.id))).toEqual(ids(originals))
-  expect(new Set(coverage.filter(r => r.connected).map(row => row.id))).toEqual(ids(online))
+  expect(new Set(verified.map(row => row.id))).toEqual(new Set([...ids(originals), ...commercial]))
+  expect(new Set(coverage.filter(r => r.connected).map(row => row.id))).toEqual(new Set([...ids(online), ...commercial]))
   for (const row of coverage.filter(r => r.connected)) expect(row).toMatchObject({ kind: 'direct', status: '已验证' })
 })
 

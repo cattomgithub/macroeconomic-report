@@ -31,7 +31,7 @@ async function snapshot(source: string, target: string, operation: 'backup' | 'r
   const dir = mkdtempSync(join(dirname(output), '.snapshot-'))
   const file = join(dir, 'copy.sqlite')
   try {
-    const reader = openReader(input)
+    const reader = openReader(input, 'snapshot')
     try {
       // Pin one committed snapshot even if a worker updates the source while pages are copied.
       reader.exec('BEGIN; SELECT count(*) FROM sqlite_schema')

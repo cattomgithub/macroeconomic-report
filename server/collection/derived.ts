@@ -111,6 +111,16 @@ function history(db: DatabaseSync, metric: string, fact: Fact, asOf: string, win
   if (facts.some(f => f.indicator.validFrom !== indicator.validFrom)) return missing('basis_mismatch')
   const serial = (p: string) => Number(p.slice(0, 4)) * (p.includes('Q') ? 4 : 12) + Number(p.slice(p.includes('Q') ? 6 : 5))
   const first = facts[0].observation
+  if (indicator.family === 'CN-INDICES') {
+    const sessions = db.prepare(`WITH dates AS (
+        SELECT day,is_open,row_number() OVER (PARTITION BY day ORDER BY received_at DESC) AS pos
+        FROM index_sessions JOIN commercial_receipts ON receipt_id=commercial_receipts.id
+        WHERE day BETWEEN ? AND ? AND received_at<=?
+      ) SELECT count(*) AS days, sum(is_open) AS trading FROM dates WHERE pos=1`)
+      .get(first.period,observation.period,asOf)
+    const span = 1 + (Date.parse(observation.period) - Date.parse(first.period)) / 86400000
+    if (sessions?.days !== span || sessions.trading !== window) return missing('incomplete_window')
+  }
   if ((indicator.frequency === '月' || indicator.frequency === '季') && serial(observation.period) - serial(first.period) !== window - 1) {
     return missing('incomplete_window')
   }

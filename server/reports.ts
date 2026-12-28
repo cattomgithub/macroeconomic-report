@@ -113,7 +113,10 @@ export function readReport(db: DatabaseSync, id: string, version?: number, asOf?
   const parts = db.prepare('SELECT position, kind, content FROM parts WHERE draft_id = ? ORDER BY position')
     .all(draftId)
   const evidence = db.prepare(`SELECT c.position, o.id AS observationId, o.indicator_id AS indicatorId,
-    o.period, nullif(o.scope, '') AS scope, o.value, o.previous, o.before, i.name, i.basis, i.unit, nullif(i.valid_from, '') AS validFrom,
+    o.period, nullif(o.scope, '') AS scope,
+    CASE WHEN s.id <> 'fuyao' THEN o.value END AS value,
+    CASE WHEN s.id <> 'fuyao' THEN o.previous END AS previous,
+    CASE WHEN s.id <> 'fuyao' THEN o.before END AS before, i.name, i.basis, i.unit, nullif(i.valid_from, '') AS validFrom,
     r.vintage, r.known_at AS knownAt, r.time_basis AS timeBasis, r.url, r.locator, s.name AS source, s.usage
     FROM citations c JOIN observations o ON o.id = c.observation_id
     JOIN indicators i ON i.id = o.indicator_id AND i.valid_from = o.valid_from

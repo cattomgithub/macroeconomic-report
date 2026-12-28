@@ -21,8 +21,10 @@ import { italyBondIndicators, italyBondSource } from './euBondsItaly.ts'
 import { euBondIndicators, euBondSource } from './euBonds.ts'
 import { policyRateIndicators, policyRateSources } from './policyRates.ts'
 import { jpGdpIndicators } from './jpGdp.ts'
+import { fuyaoSource, indexIndicators } from './commercial/indices.ts'
 
 const additionalSources: Source[] = [
+  fuyaoSource,
   usBudgetSource, ...policyRateSources, euBondSource, italyBondSource, ...beaSources, ...japanSources, ...claimsSources, ...tradeSources, ...retailSources,
   ...gdpNowSources, ...jpHouseholdSources, wageSource,
   { id: 'ust', name: 'U.S. Department of the Treasury', usage: '美国财政部名义与实际收益率日表，引用交易日及期限，不能推断盘中反应。' },
@@ -48,6 +50,7 @@ const balance = {
 const metals = { ...yieldRate, economy: '全球', sourceId: 'metals', change: '价格' }
 
 export const additionalIndicators: Indicator[] = [
+  ...indexIndicators,
   ...usBudgetIndicators, ...policyRateIndicators, ...euBondIndicators, ...italyBondIndicators, ...jpGdpIndicators,
   ...beaIndicators, ...blsIndicators, ...nbsIndicators, ...euIndicators, ...tradeIndicators,
   ...pbcIndicators, ...japanIndicators, ...claimsIndicators, ...retailIndicators,

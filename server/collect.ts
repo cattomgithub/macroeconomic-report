@@ -5,6 +5,8 @@ import { inspect } from './cli.ts'
 import { dataset, openReader, openWriter } from './db.ts'
 import { replay } from './replay.ts'
 import { initializeCatalog } from './collection/catalog.ts'
+import { collectCommercial, validRequest } from './collection/commercial/run.ts'
+import { channelStatus, marketDay, newsLeads } from './collection/commercial/review.ts'
 import { parseCpi } from './collection/cpi.ts'
 import { coverage, matrix, summarize } from './collection/coverage.ts'
 import { calculate } from './collection/derived.ts'
@@ -39,7 +41,8 @@ export async function demo(db: DatabaseSync) {
 const usage = 'npm run collect -- demo [DB] | coverage | quality DB | derive DB METRIC PERIOD [AS_OF] [WINDOW] | '
   + 'backfill DB FEED FROM [TO] | cpi[-file] DB DATE PERIOD | nfp[-file] DB DATE PERIOD | once DB | watch DB | '
   + 'calendar | bls-pending DB | window DB FAMILY PERIOD | notices DB | today DB overnight | jec-file DB PERIOD | jec-pdf DB cpi|nfp PERIOD | '
-  + 'snapshot DB FILE | survey DB FILE'
+  + 'snapshot DB FILE | survey DB FILE | commercial DB PROVIDER ACTION... | '
+  + 'channels DB [AS_OF] | leads DB [AS_OF] | market DB DATE [AS_OF]'
 
 async function main() {
   const [action, file, ...args] = process.argv.slice(2)
@@ -50,6 +53,29 @@ async function main() {
     try { return print(await demo(db)) } finally { db.close() }
   }
   if (!file || !action) throw new Error(usage)
+  if (action === 'commercial') {
+    const [provider, ...params] = args
+    if (!validRequest(provider, params)) throw new Error('invalid_commercial_request')
+    const db = openWriter(file)
+    try {
+      initializeCatalog(db)
+      const result = await collectCommercial(db, provider, params)
+      print(result)
+      if (result.status !== 'ok' && !(result.status === 'skipped' && result.reason === 'duplicate')) process.exitCode = 1
+      return
+    } finally { db.close() }
+  }
+  if (action === 'channels' || action === 'leads' || action === 'market') {
+    const offset = action === 'market' ? 1 : 0
+    if (args.length < offset || args.length > offset + 1) throw new Error(usage)
+    const asOf = args[offset] ?? new Date().toISOString()
+    const db = openReader(file)
+    try {
+      db.exec('BEGIN')
+      return print(action === 'channels' ? channelStatus(db, asOf)
+        : action === 'leads' ? newsLeads(db, asOf) : marketDay(db, args[0], asOf, true))
+    } finally { db.close() }
+  }
   if ((action === 'snapshot' || action === 'survey') && args.length === 1) {
     const data = JSON.parse(readFileSync(args[0], 'utf8'))
     const db = openWriter(file)

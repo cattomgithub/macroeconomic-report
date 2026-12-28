@@ -85,15 +85,22 @@ export function openWriter(path: string, kind: Dataset = 'live'): DatabaseSync {
   }
 }
 
-export function openReader(path: string): DatabaseSync {
+// Recovery can copy a recognized older schema without applying any migrations.
+// Normal API connections still require every migration to have been applied.
+export function openReader(path: string, mode: 'current' | 'snapshot' = 'current'): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     db.exec('PRAGMA query_only = ON; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 1000')
-    if (appliedCount(db) !== migrations.length) throw new Error('migration_required')
+    const count = appliedCount(db)
+    if (!count || (mode === 'current' && count !== migrations.length)) throw new Error('migration_required')
     dataset(db)
     return db
   } catch (error) {
     db.close()
     throw error
   }
+}
+
+export function needsMigration(db: DatabaseSync) {
+  return appliedCount(db) !== migrations.length
 }

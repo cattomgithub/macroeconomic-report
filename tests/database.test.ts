@@ -68,8 +68,8 @@ it('正式库和回放库双向隔离，拒绝将其他 SQLite 文件当成本�
   }
 })
 
-it('隔离模拟旧库升级中断，部分 DDL 回滚，消除冲突后可补迁且只迁一次', () => {
-  const { file } = files()
+it('隔离模拟旧库备份、升级中断，部分 DDL 回滚，消除冲突后可补迁且只迁一次', async () => {
+  const { file, backup, restored } = files()
   const old = new DatabaseSync(file)
   const initial = readFileSync(new URL('../server/migrations/001-data.sql', import.meta.url), 'utf8')
   old.exec(initial)
@@ -83,6 +83,9 @@ it('隔离模拟旧库升级中断，部分 DDL 回滚，消除冲突后可补�
     .run(createHash('sha256').update(initial).digest('hex'))
   old.close()
   expect(() => openReader(file)).toThrow('migration_required')
+  await backupDatabase(file, backup)
+  await restoreDatabase(backup, restored)
+  expect(() => openReader(restored)).toThrow('migration_required')
   expect(() => openWriter(file, 'replay')).toThrow(/reports already exists/)
   const check = new DatabaseSync(file)
   try {
@@ -95,7 +98,7 @@ it('隔离模拟旧库升级中断，部分 DDL 回滚，消除冲突后可补�
   for (let i = 0; i < 2; i++) {
     const db = openWriter(file, 'replay')
     try {
-      expect(inspect(db).counts.schema_migrations).toBe(7)
+      expect(inspect(db).counts.schema_migrations).toBe(8)
       replay(db)
       expect(inspect(db).counts.publications).toBe(3)
     } finally {

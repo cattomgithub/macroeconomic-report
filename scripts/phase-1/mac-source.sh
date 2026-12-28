@@ -4,9 +4,16 @@ set -eu
 [ "$#" = 3 ] || [ "$#" = 5 ] || exit 2
 case "$1" in ''|-*|*[!a-zA-Z0-9_.-]*) exit 2 ;; esac
 if [ "$#" = 5 ]; then
-  case "$2" in calendar) exec </dev/null ;; calendar-pipe) [ ! -t 0 ] || exit 2 ;; *) exit 2 ;; esac
-  case "$3" in indicators|events) ;; *) exit 2 ;; esac
-  case "$4" in cn|us) ;; *) exit 2 ;; esac
+  if [ "$2" = fuyao-daily ]; then
+    [ "$1" = cts4 ] || exit 2
+    exec </dev/null
+    case "$3" in query|confirm) ;; *) exit 2 ;; esac
+    case "$4" in 20[0-9][0-9]-[01][0-9]-[0-3][0-9]) ;; *) exit 2 ;; esac
+  else
+    case "$2" in calendar) exec </dev/null ;; calendar-pipe) [ ! -t 0 ] || exit 2 ;; *) exit 2 ;; esac
+    case "$3" in indicators|events) ;; *) exit 2 ;; esac
+    case "$4" in cn|us) ;; *) exit 2 ;; esac
+  fi
   case "$5" in 20[0-9][0-9]-[01][0-9]-[0-3][0-9]) ;; *) exit 2 ;; esac
 else
   case "$2" in add) [ ! -t 0 ] || exit 2 ;; check|probe) exec </dev/null ;; *) exit 2 ;; esac
@@ -16,7 +23,14 @@ remote=$(cat <<'REMOTE'
 set -eu
 umask 077
 bin="$HOME/.local/libexec/macroeconomic-report/source-check"
-if [ "$#" = 4 ] || [ "$2" = wind-calendar ]; then bin="$HOME/.local/libexec/macroeconomic-report/wind-calendar"; fi
+timeout=45
+if [ "$1" = fuyao-daily ]; then
+  bin="$HOME/.local/libexec/macroeconomic-report/fuyao-daily"
+  shift
+  timeout=180
+elif [ "$#" = 4 ] || [ "$2" = wind-calendar ]; then
+  bin="$HOME/.local/libexec/macroeconomic-report/wind-calendar"
+fi
 [ -x "$bin" ] || exit 2
 dir=$(mktemp -d "${TMPDIR:-/tmp}/macro-source.XXXXXXXX")
 job="local.macro.source.$(uuidgen)"
@@ -49,7 +63,7 @@ launchctl submit -l "$job" -o /dev/null -e /dev/null -- /bin/sh "$dir/run.sh" "$
 exec 3<&0
 cat <&3 > "$dir/in" &
 sender=$!
-deadline=$(($(date +%s) + 45))
+deadline=$(($(date +%s) + timeout))
 until [ -s "$dir/status" ]; do
   [ "$(date +%s)" -le "$deadline" ] || { echo source_timeout >&2; exit 1; }
   sleep 1

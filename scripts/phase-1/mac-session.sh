@@ -5,7 +5,16 @@ script=benchmark.mjs
 case "$#" in
   2) case "$2" in inspect) ;; futunn|futunn-auth|futunn-market|futunn-pmi|futunn-pmi-study|futunn-window) script=futunn.mjs ;; *) exit 2 ;; esac ;;
   3|4)
-    if [ "$2" = futunn-cross ]; then
+    if [ "$2" = futunn-p2 ]; then
+      [ "$1" = cts4 ] || exit 2
+      case "$3" in
+        permission) [ "$#" = 3 ] || exit 2 ;;
+        state|snapshot|daily)
+          [ "$#" = 4 ] || exit 2
+          case "$4" in ''|*[!a-z0-9.,]*) exit 2 ;; esac ;;
+        *) exit 2 ;;
+      esac
+    elif [ "$2" = futunn-cross ]; then
       [ "$#" = 4 ] || exit 2
       case "$3" in pmi|nfp|cpi|fomc) ;; *) exit 2 ;; esac
       case "$4" in 20[0-9][0-9]-[01][0-9]-[0-3][0-9]) ;; *) exit 2 ;; esac
@@ -23,14 +32,21 @@ set -eu
 umask 077
 dir=$(mktemp -d "${TMPDIR:-/tmp}/macro-check.XXXXXXXX")
 job="local.macro.check.$(uuidgen)"
+mode=$1
 cleanup() {
   launchctl remove "$job" >/dev/null 2>&1 || true
   rm -f "$dir/benchmark.mjs" "$dir/official.mjs" "$dir/check.sh" "$dir/started" "$dir/result" "$dir/status"
+  if [ "$mode" = futunn-p2 ]; then
+    rm -f "$dir/phase-1/futunn.mjs" "$dir/phase-3/futu.mjs"
+    rmdir "$dir/phase-1" "$dir/phase-3" 2>/dev/null || true
+  fi
   rmdir "$dir"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-if [ "$1" = hicp-march ] || [ "$1" = afre-q1 ]; then
+if [ "$1" = futunn-p2 ]; then
+  tar -xf - -C "$dir" phase-1/futunn.mjs phase-3/futu.mjs
+elif [ "$1" = hicp-march ] || [ "$1" = afre-q1 ]; then
   tar -xf - -C "$dir" benchmark.mjs official.mjs
 else
   cat > "$dir/benchmark.mjs"
@@ -51,12 +67,15 @@ elif ! command -v node >/dev/null; then
   status=1
 else
   shift
-  node benchmark.mjs "$@" > result || status=$?
+  script=benchmark.mjs
+  if [ "$1" = futunn-p2 ]; then script=phase-3/futu.mjs; shift; fi
+  node "$script" "$@" > result || status=$?
 fi
 echo "$status" > status
 sleep 8
 CHECK
 deadline=$(($(date +%s) + 3900))
+if [ "$1" = futunn-p2 ]; then deadline=$(($(date +%s) + 75)); fi
 launchctl submit -l "$job" -o /dev/null -e /dev/null -- /bin/sh "$dir/check.sh" "$dir" "$@"
 until [ -s "$dir/status" ]; do
   if [ "$(date +%s)" -gt "$deadline" ]; then echo "Timed out waiting for the GUI session" >&2; exit 1; fi
@@ -74,6 +93,9 @@ run_session() {
     "$target" "set -- $*; $remote"
 }
 case "$1" in
+  futunn-p2)
+    COPYFILE_DISABLE=1 tar -cf - -C "$(dirname "$0")/.." phase-1/futunn.mjs phase-3/futu.mjs | run_session "$@"
+    exit $? ;;
   hicp-march|afre-q1)
     COPYFILE_DISABLE=1 tar -cf - -C "$(dirname "$0")" benchmark.mjs official.mjs | run_session "$@"
     exit $? ;;

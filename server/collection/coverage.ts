@@ -274,7 +274,8 @@ const vol = group('全球', '波动率')
 const fx = group('全球', '外汇')
 const goods = group('全球', '商品与贵金属')
 const equity = group('全球', '权益')
-const market = licensed('富途、Wind 等候选', '需核行情范围、延时与历史留存权')
+const market = licensed('Wind Alice、富途牛牛', '已核 Wind 日频和富途日线，估值时刻、延迟及留存权限待核')
+const indexSource = verified('同花顺金融数据 API', '12 月 21 至 25 日，日线收盘与交易日历逐日配对，仅供本机研究', true)
 const ust = verified('美国财政部', '4 月交易日 CSV 与 XML 交叉核对通过', true)
 const ecb = verified('ECB', '日参考汇率实测，不能代表事件后分钟行情', true)
 const korea = '韩国关税厅'
@@ -311,26 +312,33 @@ const global: Row[] = [
   calculation(rates, 24, 'us.net_liquidity', '美元净流动性代理', '周',
     verified('美联储、纽约联储', '按 4 月 8 日三项输入复算，代理值不等于银行准备金')),
   rates(104, 'us.hy.oas', '美国高收益债利差', '日', '基点', '期权调整利差，核定指数范围', licensed('ICE BofA')),
-  vol(105, 'vol.vix', 'VIX', '日', '点', '股票隐含波动率指数收盘', licensed('Cboe')),
+  vol(105, 'vol.vix', 'VIX', '日', '点', '股票隐含波动率指数收盘',
+    licensed('Cboe，经 Wind Alice、富途牛牛', '均核到日频样本，Wind 单位、收盘时刻及留存权限待核')),
   vol(105, 'vol.move', 'MOVE', '日', '点', '美债隐含波动率指数收盘', licensed('ICE')),
-  fx(106, 'fx.dxy', '美元指数 DXY', '日', '点', '美元指数收盘，区别于贸易加权美元', licensed('ICE'), 'B'),
-  fx(106, 'fx.usdcnh', 'USD/CNH', '日', '离岸人民币/美元', '离岸人民币即期，同一报价时点', market, 'B'),
+  fx(106, 'fx.dxy', '美元指数 DXY', '日', '点', '美元指数收盘，区别于贸易加权美元',
+    licensed('Wind Alice', '已核日频样本，ICE 收盘口径及留存权限待核'), 'B'),
+  fx(106, 'fx.usdcnh', 'USD/CNH', '日', '离岸人民币/美元', '离岸人民币即期，同一报价时点',
+    licensed('Wind Alice、富途牛牛', 'EDB 即期及富途快照已核，单位、报价时刻、日切与留存待核'), 'B'),
   listed(106, 'fx.eurusd', ecb, fx),
   listed(null, 'fx.eurjpy', ecb, fx),
   calculation(fx, 106, 'fx.usdjpy', 'USD/JPY', '日',
     verified('ECB 同日参考汇率', '4 月 10 日交叉计算，约 159.1922 日元兑 1 美元'), 'B'),
   goods(107, 'oil.brent', '布伦特原油', '日', '美元/桶', '近月合约结算，标记换月', licensed('ICE'), 'B'),
   goods(107, 'oil.wti', 'WTI 原油', '日', '美元/桶', '近月合约结算，标记换月', licensed('CME NYMEX'), 'B'),
-  goods(108, 'metals.copper', 'LME 铜', '日', '美元/吨', '现货官方价，区分三月期铜', licensed('LME'), 'B'),
+  goods(108, 'metals.copper', 'LME 铜', '日', '美元/吨', '现货官方价，区分三月期铜',
+    licensed('LME，经 Wind Alice', '核到现货结算价，官方估值时刻与留存权限待核'), 'B'),
   goods(108, 'metals.comex_copper', 'COMEX 铜', '日', '美分/磅', '近月结算价，另记换月与换算', licensed('CME COMEX'), 'B'),
-  goods(109, 'metals.gold', '黄金', '日', '美元/金衡盎司', '伦敦下午定盘', licensed('LBMA、IBA'), 'B'),
+  goods(109, 'metals.gold', '黄金', '日', '美元/金衡盎司', '伦敦下午定盘',
+    licensed('LBMA、IBA', '本次 Wind 搜索仅见上午定盘，下午定盘及留存权限待核'), 'B'),
   goods(107, 'gas.ttf', '欧洲 TTF 天然气', '日', '欧元/兆瓦时', '近月合约结算，标记换月', licensed('ICE Endex'), 'B'),
   calculation(goods, null, 'metals.copper_gold', '铜金比', '日',
     pending('LME 铜、伦敦黄金', '需同一估值时刻，待确认权限和可比输入'), 'B'),
-  ...[['sp500', '标普 500'], ['nasdaq', '纳斯达克综合指数'], ['csi300', '沪深 300'], ['sse', '上证综合指数'],
-    ['hsi', '恒生指数'], ['eurostoxx50', '欧元区斯托克 50'], ['nikkei225', '日经 225'], ['topix', '东证指数']]
+  ...[['sp500', '标普 500'], ['nasdaq', '纳斯达克综合指数'], ['hsi', '恒生指数']]
+    .map(([id, name]) => equity(null, 'equity.' + id, name, '日', '点', '价格指数，当地收盘', market, 'B')),
+  ...['equity.csi300','equity.sse'].map(id => listed(null, id, indexSource, equity)),
+  ...[['eurostoxx50', '欧元区斯托克 50'], ['nikkei225', '日经 225'], ['topix', '东证指数']]
     .map(([id, name]) => equity(null, 'equity.' + id, name, '日', '点', '价格指数，当地收盘',
-      id === 'sse' ? pending('同花顺金融数据 API', '仅核快照能力，收盘序列待核') : market, 'B')),
+      licensed('Wind Alice', '已核日频，收盘时刻及留存待核' + (id === 'nikkei225' ? '。富途日线权限受限' : '')), 'B')),
 ]
 
 // Computed rows have no independent upstream connection. Keep them out of both

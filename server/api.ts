@@ -7,6 +7,7 @@ import { indicators, releases } from './data/tables.ts'
 import { getJob } from './jobs.ts'
 import { listReports, readReport } from './reports.ts'
 import { coverage, matrix, summarize } from './collection/coverage.ts'
+import { channelStatus, localMetric, marketDay } from './collection/commercial/review.ts'
 import { calculate } from './collection/derived.ts'
 import { recentQuality } from './collection/pipeline.ts'
 import { previewAt } from './collection/previews.ts'
@@ -64,11 +65,26 @@ export function buildApi(path: string) {
   }))
   app.get('/api/coverage', () => ({ dataset: mode, totals: summarize(coverage), matrix, coverage }))
   app.get('/api/quality', () => ({ dataset: mode, rows: recentQuality(db) }))
+  app.get<{ Querystring: Cutoff }>('/api/channels', ({ query }, reply) => {
+    const asOf = cutoff(query.asOf)
+    if (!asOf) return reply.code(400).send({ error: 'invalid_cutoff' })
+    db.exec('BEGIN')
+    try { return { dataset: mode, ...channelStatus(db, asOf) } } finally { db.exec('ROLLBACK') }
+  })
+  app.get<{ Querystring: Period & Cutoff }>('/api/market', ({ query }, reply) => {
+    const asOf = cutoff(query.asOf)
+    if (!asOf || !validPeriod(query.period) || query.period.length !== 10) {
+      return reply.code(400).send({ error: 'invalid_period_or_cutoff' })
+    }
+    db.exec('BEGIN')
+    try { return { dataset: mode, ...marketDay(db, query.period, asOf) } } finally { db.exec('ROLLBACK') }
+  })
   app.get<{ Params: { metric: string }, Querystring: Period & Cutoff & { window?: string } }>(
     '/api/derived/:metric', ({ params, query }, reply) => {
       const asOf = cutoff(query.asOf)
       const window = query.window
       if (!asOf || !validPeriod(query.period)) return reply.code(400).send({ error: 'invalid_period_or_cutoff' })
+      if (localMetric(params.metric.replace(/^(trend|percentile|surprise)\./, ''))) return reply.callNotFound()
       if (window !== undefined && (typeof window !== 'string' || !/^[1-9]\d{0,2}$/.test(window)
         || !/^(trend|percentile)\./.test(params.metric))) return reply.code(400).send({ error: 'invalid_window' })
       db.exec('BEGIN')
@@ -87,6 +103,7 @@ export function buildApi(path: string) {
     '/api/observations/:id', ({ params, query }, reply) => {
       const asOf = cutoff(query.asOf)
       if (!asOf || !validPeriod(query.period)) return reply.code(400).send({ error: 'invalid_period_or_cutoff' })
+      if (localMetric(params.id)) return reply.callNotFound()
       if (query.scope !== undefined && (typeof query.scope !== 'string' || !query.scope.trim() || query.scope.length > 120)) {
         return reply.code(400).send({ error: 'invalid_scope' })
       }

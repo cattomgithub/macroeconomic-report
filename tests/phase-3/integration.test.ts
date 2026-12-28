@@ -51,7 +51,7 @@ it('矩阵可查，计算遵循截点及频率，缺输入返回原因且保留 
   const { get } = await sample()
   const coverage = (await get('/api/coverage')).json()
   expect(coverage.matrix).toHaveLength(24)
-  expect(coverage.totals.connected).toBe(109)
+  expect(coverage.totals.connected).toBe(111)
   const late = '&asOf=2026-12-31T00:00:00Z'
   const path = '/api/derived/us.ust.10y_2y?period=2026-04-10'
   expect((await get(path + '&asOf=2026-04-11T00:00:00Z')).json()).toMatchObject({ value: null, reason: 'missing_input' })

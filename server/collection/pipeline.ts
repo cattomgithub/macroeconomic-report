@@ -18,7 +18,7 @@ type Summary = {
 
 // A monthly file is fetched more than once. Ignore a fresh read time or a
 // dataset-wide Eurostat update when the cell values and status flags are unchanged.
-function append(db: DatabaseSync, row: Release) {
+export function appendEdition(db: DatabaseSync, row: Release) {
   const last = db.prepare(`SELECT id, locator, known_at, released_at, source_id, url FROM releases WHERE family = ? AND period = ?
     AND (vintage = ? OR vintage GLOB ? OR vintage GLOB ?) ORDER BY known_at DESC, id DESC LIMIT 1`)
     .get(row.family, row.period, row.vintage, row.vintage + '.v[0-9]*', row.vintage + '.add[0-9]*')
@@ -101,7 +101,7 @@ function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[]): 
       if (o.period !== row.period && !(feed === 'nfp' && o.indicatorId === 'us.payrolls.change' && o.before !== null)
         && feed !== 'claims') throw new Error('check_manually')
     }
-    if (append(db, row) !== null) inserted++
+    if (appendEdition(db, row) !== null) inserted++
     // A partial earlier edition fetched later must not retract fields from
     // the latest official edition. Account for all prior batches in the database.
     published.set(identity, row)

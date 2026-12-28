@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { initializeCatalog } from './collection/catalog.ts'
-import { dataset, openReader, openWriter } from './db.ts'
+import { dataset, needsMigration, openReader, openWriter } from './db.ts'
 import { assertIntegrity, backupDatabase, restoreDatabase } from './recovery.ts'
 import { listReports } from './reports.ts'
 
@@ -8,7 +8,8 @@ export function inspect(db: DatabaseSync) {
   assertIntegrity(db)
   const tables = ['schema_migrations', 'sources', 'indicators', 'events', 'releases', 'observations',
     'forecasts', 'reports', 'drafts', 'parts', 'citations', 'reviews', 'publications', 'jobs', 'job_attempts',
-    'collection_runs', 'quality_issues', 'derived_values', 'forecast_receipts', 'release_evidence']
+    'collection_runs', 'quality_issues', 'derived_values', 'forecast_receipts', 'release_evidence',
+    'commercial_receipts', 'commercial_checks', 'commercial_leads', 'index_sessions']
   return {
     dataset: dataset(db),
     journal: db.prepare('PRAGMA journal_mode').get()?.journal_mode,
@@ -37,8 +38,13 @@ async function main() {
   } else if (action !== 'check' || arg !== undefined) {
     throw new Error(usage)
   }
-  const reader = openReader(action === 'backup' || action === 'restore' ? arg! : file)
+  const reader = action === 'backup' || action === 'restore' ? openReader(arg!, 'snapshot') : openReader(file)
   try {
+    if (needsMigration(reader)) {
+      assertIntegrity(reader)
+      console.log(JSON.stringify({ dataset: dataset(reader), migrationRequired: true }))
+      return
+    }
     console.log(JSON.stringify(inspect(reader), null, 2))
   } finally {
     reader.close()

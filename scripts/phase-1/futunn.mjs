@@ -342,9 +342,19 @@ export function accessStatus(entry, mode) {
   return { authenticated, tools: names.length, restricted, stopped }
 }
 
-async function check(mode, kind, day) {
+// A single, ephemeral Phase 3 read. Never enable a caller-supplied MCP tool.
+export async function readQuote(kind, args) {
+  const names = { daily: 'quote_cur_kline', state: 'quote_market_state',
+    snapshot: 'quote_market_snapshot', permission: 'quote_permissions' }
+  if (!Object.hasOwn(names, kind)) throw Error('invalid_quote')
+  return check('futunn-p2', kind, undefined, { tool: names[kind], args })
+}
+
+async function check(mode, kind, day, quote) {
   const cli = ['app-server']
-  if (mode === 'futunn-window') {
+  if (quote) {
+    cli.push('-c', 'mcp_servers.futunn.enabled_tools=' + JSON.stringify([quote.tool]))
+  } else if (mode === 'futunn-window') {
     cli.push('-c', 'mcp_servers.futunn.enabled_tools=' + JSON.stringify(windowProbes.map(([tool]) => tool)))
   } else if (mode === 'futunn-cross') {
     cli.push('-c', 'mcp_servers.futunn.enabled_tools=' + JSON.stringify(calendarTools))
@@ -381,6 +391,15 @@ async function check(mode, kind, day) {
     if (!threadId) throw Error()
     const list = await request('mcpServerStatus/list', { threadId, serverName: server, detail: 'toolsAndAuthOnly' })
     const entry = list?.data?.find(x => x.name === server)
+    if (quote) {
+      if (!entry) return { stopped: 'unavailable' }
+      if (!['oAuth', 'oauth'].includes(entry.authStatus)) return { stopped: 'auth' }
+      const names = Object.keys(entry.tools ?? {})
+      if (names.length !== 1 || names[0] !== quote.tool) return { stopped: 'unavailable' }
+      const reply = await request('mcpServer/tool/call', { threadId, server,
+        tool: quote.tool, arguments: quote.args })
+      return { reply }
+    }
     const access = accessStatus(entry, mode)
     console.log(JSON.stringify(access))
     if (access.stopped) { process.exitCode = 1; return }

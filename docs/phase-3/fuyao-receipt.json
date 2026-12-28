@@ -1,0 +1,27 @@
+{
+  "provider": "fuyao",
+  "action": "daily:2026-12-21:2026-12-25",
+  "receivedAt": "2026-12-28T06:47:14.184Z",
+  "outcome": "ok",
+  "calls": 2,
+  "checks": [
+    {
+      "symbol": "000001.SH",
+      "metric": "equity.sse",
+      "kind": "daily",
+      "count": 5,
+      "first": "2026-12-21",
+      "last": "2026-12-25",
+      "note": "calendar_matched"
+    },
+    {
+      "symbol": "000300.SH",
+      "metric": "equity.csi300",
+      "kind": "daily",
+      "count": 5,
+      "first": "2026-12-21",
+      "last": "2026-12-25",
+      "note": "calendar_matched"
+    }
+  ]
+}

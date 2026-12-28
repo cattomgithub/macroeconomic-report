@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { shift } from '../collection/schedule.ts'
 import { listReports, readReport, reservedRows, reviewWarning, type Part, type Report } from '../reports.ts'
 import { sections } from '../research/templates.ts'
+import { validationText } from '../research/followups.ts'
 import { sourceLink } from './markets.ts'
 import { listEditions } from '../monitor/editions.ts'
 
@@ -48,8 +49,13 @@ export type ReaderView = {
   counter: string | null
   invalidation: string | null
   outcome: string | null
+  performance?: string | null
+  verifiedAt?: string | null
+  outcomeUrl?: string | null
+  performanceUrl?: string | null
 }
 export type ReaderItem = Report & {
+  revision?: { mode: 'partial' | 'full'; headings: string[]; changed: boolean } | null
   title: string
   summary: string
   changes: string
@@ -98,7 +104,7 @@ function view(kind: Report['kind'], block: Block): ReaderView {
   const { heading: asset, text, position } = split(kind, block)
   const prose = text
     .split('\n')
-    .filter((line) => !/^交易日 \d{4}-\d\d-\d\d · /.test(line))
+    .filter((line) => !/^(?:交易日 \d{4}-\d\d-\d\d · |验证结果)/.test(line))
     .join('\n')
   const stance = /^(偏有利|中性|偏不利|暂不判断)/u.exec(prose)?.[1] ?? null
   const fields = [...prose.matchAll(/(?:^|[。；，,;\s])(期限|变化|依据|反证|失效条件)\s*[：:]?\s*/gu)]
@@ -137,6 +143,11 @@ function projection(db: DatabaseSync, asOf: string, only?: string) {
   let reservations: Map<string, Record<string, unknown>> | undefined
   const details = db.prepare(`SELECT d.changes,r.event_family AS eventFamily FROM drafts d
     JOIN reports r ON r.id=d.report_id WHERE d.id=?`)
+  const decision =
+    hasTable(db, 'revision_decisions') &&
+    db.prepare(`SELECT a.mode,a.changed,u.headings
+    FROM revision_decisions a JOIN drafts d ON d.id=a.draft_id JOIN report_revisions u ON u.job_key=d.job_key
+    WHERE a.draft_id=?`)
   const parts = db.prepare(`SELECT position,kind,content FROM parts WHERE draft_id=?
     AND kind IN ('summary','allocation') ORDER BY position`)
   const topics = db.prepare(`SELECT DISTINCT i.economy, i.dimension FROM citations c
@@ -177,6 +188,7 @@ function projection(db: DatabaseSync, asOf: string, only?: string) {
     const suspended = !!(pending && eventFamily && pending.get({ draft, family: eventFamily, period, at: asOf }))
     const blocks = parts.all(draft) as Block[]
     const current = allocations(kind, blocks)
+    const update = decision && decision.get(draft)
     const prior =
       current.length && (kind === 'monthly' || kind === 'quarterly')
         ? previous.get({ draft, kind, period: shift(period, -1) })
@@ -190,6 +202,17 @@ function projection(db: DatabaseSync, asOf: string, only?: string) {
       publishedAt,
       version,
       changes,
+      ...(update && {
+        revision: {
+          mode: update.mode as 'partial' | 'full',
+          changed: !!update.changed,
+          headings: [
+            ...(update.mode === 'full' ? sections(kind) : JSON.parse(String(update.headings))),
+            '本期引用数据',
+            '出处、日程与资料限制',
+          ],
+        },
+      }),
       eventFamily,
       suspended,
       warning: row.warning ?? null,
@@ -219,6 +242,65 @@ export function readerIndex(db: DatabaseSync, asOf: string): ReaderItem[] {
   return (listReports(db, asOf) as Entry[]).map((entry) => project(entry).item).filter((item) => !item.suspended)
 }
 
+export function readerViews(db: DatabaseSync, asOf: string): ReaderItem[] {
+  const project = projection(db, asOf)
+  const rows = db
+    .prepare(
+      `SELECT p.* FROM published_reports p WHERE publishedAt<=?
+    AND EXISTS (SELECT 1 FROM parts WHERE draft_id=p.draftId AND kind='allocation')
+    ORDER BY publishedAt DESC, id, version DESC`,
+    )
+    .all(asOf)
+  // Enrich the archive only. The original report, its frozen history and
+  // every read before the follow-up was published stay exactly as written.
+  const checks = db.prepare(`SELECT a.position,p.publishedAt,p.period,p.version,s.content,
+    data.url AS macroUrl,fx.url AS marketUrl,x.period AS start,x.value AS first,y.period AS end,y.value AS last
+    FROM allocation_checks a JOIN published_reports p ON p.draftId=a.checked_draft
+    JOIN parts s ON s.draft_id=p.draftId AND s.position=a.checked_position
+    LEFT JOIN observations m ON m.id=a.macro_id LEFT JOIN releases data ON data.id=m.release_id
+    LEFT JOIN observations x ON x.id=a.market_from LEFT JOIN observations y ON y.id=a.market_to
+    LEFT JOIN releases fx ON fx.id=x.release_id
+    WHERE a.base_draft=? AND p.publishedAt<=? ORDER BY p.publishedAt,p.version`)
+  const approved = rows.map((row) => {
+    const { item, draft } = project(row as Entry)
+    for (const c of checks.all(draft, asOf)) {
+      const view = item.allocations.find((a) => a.position === c.position)
+      if (!view) continue
+      view.verifiedAt = String(c.publishedAt)
+      if (c.macroUrl) {
+        view.outcome = c.period + ' 第 ' + c.version + ' 版 · ' + validationText(String(c.content))
+        view.outcomeUrl = sourceLink(String(c.macroUrl))
+      }
+      if (c.marketUrl) {
+        const pct = ((Number(c.last) / Number(c.first) - 1) * 100).toFixed(2)
+        view.performance =
+          '欧洲央行 EUR/USD 参考汇率从 ' +
+          c.start +
+          ' 的 ' +
+          c.first +
+          ' 到 ' +
+          c.end +
+          ' 的 ' +
+          c.last +
+          '，区间变化 ' +
+          pct +
+          '%。'
+        view.performanceUrl = sourceLink(String(c.marketUrl))
+      }
+    }
+    return item
+  })
+  const notes = reservedRows(db, asOf)
+    .map(
+      (row) =>
+        project({ ...row, version: null, publishedAt: null, warning: reviewWarning(row.verdict) } as Entry).item,
+    )
+    .filter((item) => item.allocations.length)
+  return [...approved, ...notes]
+    .filter((r) => !r.suspended)
+    .sort((a, b) => b.availableAt.localeCompare(a.availableAt))
+}
+
 // Poll only the identity and change note, never a second copy of the article.
 // A third-review note isn't a numbered edition and can supersede the displayed entry.
 export function readerUpdate(db: DatabaseSync, id: string, asOf: string) {
@@ -231,10 +313,14 @@ export function readerUpdate(db: DatabaseSync, id: string, asOf: string) {
   if (!latest) return null
   const { item } = projection(db, asOf, id)(latest as Entry)
   const task = listEditions(db, asOf, id).find((e) => !e.superseded)
-  const progress =
+  const progress: { state: string; overdue: boolean; headings?: string[] } | null =
     task && task.cutoff >= item.cutoff && !['published', 'with_reservations'].includes(task.state)
       ? { state: task.state, overdue: task.overdue }
       : null
+  if (progress && task && hasTable(db, 'report_revisions')) {
+    const plan = db.prepare('SELECT headings FROM report_revisions WHERE job_key=?').get(task.jobKey)
+    if (plan) progress.headings = JSON.parse(String(plan.headings))
+  }
   return {
     suspended: item.suspended,
     progress,

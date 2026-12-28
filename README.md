@@ -1,6 +1,36 @@
 # macroeconomic-report
 Macroeconomic Report
 
+## 第八阶段
+
+**[Mac mini 私有站点与验收记录](docs/phase-8/README.md)** 于北京时间 2026 年 12 月 29 日切换到 016。家庭 Mac mini（`cts4`）运行独立的采集、研究和只读网站进程。网站通过 Tailscale Serve 私网 HTTPS 访问，只允许本人登录身份。没有启用 Funnel。站点读取正式运行库，回放样稿不会导入。现有用户需保持图形会话登录。
+
+在开发机查询服务和私网入口。最后一条通过开发机的独立浏览器验证本人已授权的站点。用 `read` 输入上一步显示的完整 HTTPS 地址。
+
+```sh
+npm run --silent cts4 -- site
+npm run --silent cts4 -- check
+npm run --silent cts4 -- monitor
+npm run --silent cts4 -- research-agent
+ssh -T cts4 /Applications/Tailscale.app/Contents/MacOS/Tailscale serve status
+read -r READER_ORIGIN
+node scripts/phase-8/verify-access.ts "$READER_ORIGIN"
+```
+
+详见[启停与访问控制](docs/phase-8/site.md)、[一致性备份、隔离恢复与回退](docs/phase-8/recovery.md)以及[阅读与无障碍复核](docs/phase-8/accessibility.md)。整机休眠、重启后重新登录、移动设备现场验收及系统旁白等项目仍待验证。
+
+## 第七阶段
+
+**[增量补稿、版本对照和配置观点复盘](docs/phase-7/README.md)** 按原稿引用与重要缺项确定受影响章节，核心判断改变时重做全文研究。独立审阅通过后生成新版本。补稿失败时继续提供上一份已批准稿及待复核范围。普通行情更新不改写历史图表。
+
+以下命令创建[三版季报回放](http://127.0.0.1:3100/read?id=quarterly-2026-Q1&version=3)，可以对照日本 GDP 初值和二次速报，并从[观点复盘](http://127.0.0.1:3100/review)追溯原始依据。样例文件须为新路径。使用已有回放时可直接启动。
+
+```sh
+npm run build
+npm run reader:revisions -- .local/phase7.sqlite
+npm start -- .local/phase7.sqlite
+```
+
 ## 第六阶段
 
 **[私有阅读网站](docs/phase-6/README.md)** 提供行情图、数据简报、五类报告、经济日历、指标序列、观点复盘和只读任务状态。已有真实采集库时优先使用[独立的只读副本](docs/phase-6/README.md#使用真实采集数据)。没有已发布稿件时可从同源观测比较长短期国债收益率、物价或景气指标。
@@ -13,7 +43,7 @@ npm run reader:sample -- .local/phase6.sqlite
 npm start -- .local/phase6.sqlite
 ```
 
-打开[本机首页](http://127.0.0.1:3100/)。回放的市场时点、撰稿与审阅均为测试场景。服务只监听本机，网页不会触发采集、重新研究或模型调用。见[阅读站改版与 WCAG 复核记录](docs/phase-6/redesign.md)。Mac mini 私网部署属于第八阶段。
+打开[本机首页](http://127.0.0.1:3100/)。回放的市场时点、撰稿与审阅均为测试场景。服务只监听本机，网页不会触发采集、重新研究或模型调用。见[阅读站改版与 WCAG 复核记录](docs/phase-6/redesign.md)。早期样例若提示需要升级，先备份，在副本上执行 `npm run db -- migrate 副本路径 replay`。
 
 ## 第五阶段
 

@@ -46,13 +46,16 @@ export function sections(kind: Report['kind']): string[] {
 function brief(evidence: Evidence) {
   const kind = evidence.task.report.kind
   const long = kind === 'monthly' || kind === 'quarterly'
+  const update = evidence.revision
   return [
     kind === 'event' ? '事件稿只核对所绑定的发布批次，不作覆盖期内新增或历史回填的分类。无调查或可比行情时写明限制。' :
       'timing 为 released 才是覆盖期内有发布时间的证据，observed 仅代表期间采到，background 是历史背景。不能把回填或可知时间写成新消息。市场日表必须区分交易日，月季报告区分报告期内和期后补充。日历是计划，日期待定的窗口不能说成确定发布。',
-    instructions[kind], '章节名和顺序严格按照' + JSON.stringify(sections(kind)) + '，每节一条，勿自拟或合并。',
+    instructions[kind], '全文章节依次为' + JSON.stringify(sections(kind)) + '，勿自拟或合并。',
     '速览突出结论、相较上期的变化和主要风险。区分市场定价、先行指标、硬数据和推断。无证据就说明限制，不可将缺失当零、用旧值替代或编造上期观点。只讨论大类资产环境，不涉及个人持仓或交易建议。',
     long ? '速览还要概括配置。每个经济体段落须逐字提及' + dimensions.join('、') +
       '，结合相关指标比较。缺数据时说明原因和判断限制。推演基准和相反情景。最后五节各以偏有利、中性、偏不利或暂不判断之一开头。每节均用期限、变化、依据、反证、失效条件这五个词逐项说明，缺证据用暂不判断。' : '',
+    long ? '配置各项以句号分隔。若有上期或同篇上一版的配置判断且有新证据，逐项核对原假设，在配置段末尾另起一行以“验证结果”开头写明宏观假设是否得到支持及局限，首先引用对应的新宏观观测。没有新证据时省略验证结果。市场价格的变动单独按行情核对，不据此认定宏观假设成立。' : '',
+    update ? '本次为原期次补稿。对照 revision.parts 的原判断，revision.inputs 的每个 id 都要在相关正文中引用，replaces 是作废编号。changes 必须以“核心判断不变”或“核心判断改变”开头，说明新证据对结论和配置的影响。标题、速览、相关章节、跨资产判断、配置和附录必须一致。' : '',
   ].join('\n')
 }
 
@@ -73,7 +76,11 @@ export function writerPrompt(evidence: Evidence, feedback?: Feedback) {
     '每节 observations 选取支持该节或限定判断的 facts.id，去重，至少一个。若某节仅说明证据缺失，可引用用于划定已知范围的观测，并明确不可据此推断其他市场。无观测而只有公告时填空数组。每节 text 写中文分析，不重复标题。程序另据引用生成事实表、数值、单位、日期、链接和历史版本索引。',
     '程序自动附上每项引用的原文网址和可核实的事件观察窗口。禁止把分化直接当作贡献归因，缺分项时须列为假设。只讨论有依据的传导路径及其前提、反证、下一步能直接验证的信号。不为凑数引用无关的日历或事件。',
     '标题、变化和正文只写定性分析，禁用数字（含中文数量和日期）、计量单位、直接引语、引号、文献编号、网址、绝对断言。可用同比、环比、上期、短期等定性词。不要给标题加期次。不使用超预期、高于预期、符合预期、低于预期等词，包括否定句。没有事前调查时直接写无法比较或预期差未知。',
-    feedback ? '请核对原始证据和意见，改写整篇，删除无法证实的断言，解释分歧保留不同情景和验证条件。在 changes 中说明修订对结论的影响。' : '',
+    feedback ? '请核对原始证据和意见，删除无法证实的断言，解释分歧保留不同情景和验证条件。在 changes 中说明修订对结论的影响。' : '',
+    evidence.revision?.mode === 'partial'
+      ? '仅返回以下章节，严格按顺序每节一条，其他段落由程序原样保留。' + JSON.stringify(evidence.revision.headings) +
+        '。若需改变核心判断、配置倾向或修改清单以外的章节，在 changes 开头写核心判断改变，程序将升级为全文研究。'
+      : '完整研究全文，每节一条，按全文顺序返回所有章节。',
     JSON.stringify({ evidence, feedback }),
   ].join('\n')
 }
@@ -85,6 +92,7 @@ export function reviewerPrompt(evidence: Evidence, draft: Manuscript, feedback?:
     '章节要求适用于研究正文，程序另附引用数据、日程和资料限制，也需核验。仅说明缺失的章节可引用界定可用资料范围的观测，但不得据此推断缺失项。',
     '逐节从原始证据重新核算，核对统计期、时间、单位、前值和修订、引用与主张是否匹配、是否将相关当因果、结论是否超出证据。不得将预测或发布时间后的材料当事前调查。核查主题和配置有无依据、反证和失效条件。证据不足时检查是否明确限制。',
     '复审须同时检查改动、前次问题和整篇结论。事实有冲突时要求回查来源；解释分歧可以保留不同情景和验证条件。',
+    evidence.revision?.mode === 'partial' ? '核查保留章节及配置是否与新增证据一致。若需调整核心判断或其他章节，必须退修，findings 以“需要全文复核”开头。' : '',
     '输出 verdict、findings、checks 三个字段。checks 各项用布尔值，true 表示通过。' + JSON.stringify(checks),
     '全部通过用 approved，可修订用 revise，关键事实无法核实时用 blocked。未通过至少一项则不得批准。findings 写中文，说明依据；有问题时逐项指出章节、证据编号、错误和修订要求。',
     JSON.stringify({ evidence, draft, feedback }),
@@ -129,9 +137,11 @@ function prose(value: unknown, limit: number) {
   return value.trim()
 }
 
-function assertCutoff({ task, facts, announcement, history }: Evidence) {
+function assertCutoff({ task, facts, announcement, history, revision }: Evidence) {
   const cutoff = instant(task.cutoff)
   if (!facts.length && !(task.report.kind === 'event' && announcement)) throw Error('invalid_citation')
+  if (revision && (instant(revision.basePublishedAt)>cutoff || instant(revision.baseCutoff)>revision.basePublishedAt ||
+    revision.replaced.some(f=>instant(f.knownAt)>revision.baseCutoff))) throw Error('future_evidence')
   // Future *scheduled* calendar dates are allowed. Future facts never are.
   for (const at of [
     ...facts.flatMap(f => [f.releasedAt, f.firstSeenAt, f.knownAt]),
@@ -201,6 +211,8 @@ function appendix(e: Evidence, parts: Part[]) {
       (Date.parse(e.task.cutoff) - Date.parse(releasedAt)) / 1000 + ' 秒。目标成稿时间 ' + e.task.targetAt +
       ' 不计入观察窗口。'] : []
   const lines = [
+    ...(e.revision ? ['本次补充以第 ' + e.revision.baseVersion + ' 版为依据，原截点 ' + e.revision.baseCutoff +
+      '，新截点 ' + e.task.cutoff + '。'] : []),
     ...(e.task.startsAt ? ['覆盖窗口（北京时间）' +
       new Date(Date.parse(e.task.startsAt)+28_800_000).toISOString().slice(0,16).replace('T',' ') +
       ' 至 ' + new Date(Date.parse(e.task.cutoff)+28_800_000).toISOString().slice(0,16).replace('T',' ')] : []),
@@ -223,13 +235,19 @@ export function parseDraft(raw: string, evidence: Evidence): Manuscript {
   record(draft, writerSchema.required, 'draft_format')
   const title = prose(draft.title, 120)
   const changes = prose(draft.changes, 1000)
+  const update = evidence.revision
+  const changed = changes.startsWith('核心判断改变')
+  if (update && !changed && !changes.startsWith('核心判断不变')) throw Error('missing_revision_verdict')
+  const partial = update?.mode === 'partial'
+  if (partial && changed) throw Error('full_research_required')
   const expected = sections(evidence.task.report.kind)
-  if (!Array.isArray(draft.sections) || draft.sections.length !== expected.length) throw Error('draft_format')
+  const required = partial ? update.headings : expected
+  if (!Array.isArray(draft.sections) || draft.sections.length !== required.length) throw Error('draft_format')
   const ids = new Set(evidence.facts.map(f => f.id))
-  const parts: Part[] = draft.sections.map((section: unknown, index: number) => {
+  const revised: Part[] = draft.sections.map((section: unknown, index: number) => {
     record(section, ['heading', 'text', 'observations'], 'draft_format')
     const { heading, observations } = section
-    if (typeof heading !== 'string' || heading !== expected[index]) throw Error('draft_format')
+    if (typeof heading !== 'string' || heading !== required[index]) throw Error('draft_format')
     const text = prose(section.text, 4000)
     if (!Array.isArray(observations) || new Set(observations).size !== observations.length
         || observations.some(id => !Number.isSafeInteger(id) || !ids.has(id))
@@ -240,8 +258,18 @@ export function parseDraft(raw: string, evidence: Evidence): Manuscript {
       || ['期限', '变化', '依据', '反证', '失效条件'].some(name => !text.includes(name)))) throw Error('incomplete_allocation')
     const context = periodContext(evidence, observations, heading) + highlights(evidence, observations, heading)
     const content = allocation && context ? text + '\n' + context.trim() : context + text
-    return { kind: allocation ? 'allocation' : index === 0 ? 'summary' : 'body', content: heading + '\n' + content, observations }
+    return { kind: allocation ? 'allocation' : heading === summary ? 'summary' : 'body', content: heading + '\n' + content, observations }
   })
+  const parts = partial ? expected.map((heading, index) => revised[required.indexOf(heading)] ?? update.parts[index]) : revised
+  if (update) {
+    const stance = (p: Part) => p.content.split('\n').slice(1).find(s=>!s.startsWith('交易日 '))?.match(/^(偏有利|中性|偏不利|暂不判断)/)?.[1]
+    const changedStance = parts.some((p,i) => p.kind==='allocation' && stance(p)!==stance(update.parts[i]))
+    if (partial && changedStance) throw Error('full_research_required')
+    if (changedStance && !changed) throw Error('inconsistent_revision_verdict')
+    if (parts.some(p=>p.observations.some(id=>!ids.has(id))) ||
+        update.inputs.some(i=>!revised.some(p=>p.kind!=='summary' && p.observations.includes(i.id))))
+      throw Error('missing_revision_evidence')
+  }
   appendix(evidence, parts)
-  return { title, changes, parts }
+  return { title, changes, parts, ...(update && {revision:{mode:update.mode,changed}}) }
 }

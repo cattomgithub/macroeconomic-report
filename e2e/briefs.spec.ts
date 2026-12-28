@@ -66,7 +66,7 @@ test.beforeEach(async ({ page }) => {
     Object.assign(data.result, { latest: null, reports: [], edition: null, lastDaily: null })
     await route.fulfill({ response, json: data })
   })
-  await page.route('**/api/reader/reports', async (route) => {
+  await page.route('**/api/reader/{reports,views}', async (route) => {
     const response = await route.fetch()
     await route.fulfill({ response, json: { ...(await response.json()), result: [] } })
   })

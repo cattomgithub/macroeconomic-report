@@ -11,7 +11,10 @@ import { listCalendar } from '../monitor/calendar.ts'
 import { validSanctionsLead } from '../monitor/sanctions.ts'
 import { evaluateRelease, type ReleaseDecision } from '../monitor/signals.ts'
 import { officialDocument } from '../monitor/signalsEvidence.ts'
-import type { Assignment, Evidence } from './types.ts'
+import { importantGaps } from '../monitor/revisions.ts'
+import { sections } from './templates.ts'
+import type { Assignment, Evidence, Revision } from './types.ts'
+import type { Part } from '../reports.ts'
 
 type Verified = Extract<ReleaseDecision, { verified: true }>
 const day = 86_400_000
@@ -111,13 +114,69 @@ function periodic(db: DatabaseSync, out: Evidence) {
     out.gaps.push('仅有采集时间的资料不能认定为本期新发布。早期发布和补录只作背景，市场日表按交易日理解。')
   if (blocked.size) out.gaps.push('需回查原稿，暂不采用' + [...blocked].slice(0, 10).join('、'))
   if (!out.facts.length) out.gaps.push('覆盖期内无可用于本稿的已核实公开观测。')
-  if (extended) {
+}
+
+function coverageGaps(out: Evidence) {
+  if (long(out.task)) {
+    out.missing = importantGaps(out)
+    if (out.missing.length) out.gaps.push('本期重要数据待补充或未核实，' +
+      [...new Set(out.missing.map(m => catalog.find(i => i.id === m.indicator)!.name))].join('、') + '。')
     for (const economy of ['美国', '中国', '欧元区', '日本']) {
       const missing = ['增长景气', '通胀', '就业与消费', '货币流动性', '财政信用', '外部贸易']
         .filter(d => !out.facts.some(f => f.economy === economy && f.dimension === d))
       if (missing.length) out.gaps.push(economy + '缺少可用证据，以下维度暂不判断，' + missing.join('、'))
     }
   }
+}
+
+// Reuse only the evidence frozen for the approved parent, plus the exact
+// verified observations identified by the planner. A later trading day or
+// an unrelated new publication must not enter an incremental edition.
+function supplement(db: DatabaseSync, out: Evidence) {
+  const row = db.prepare(`SELECT u.*,p.version,p.title,p.cutoff,p.publishedAt,f.packet
+    FROM report_revisions u JOIN published_reports p ON p.draftId=u.base_draft
+    JOIN drafts d ON d.id=p.draftId JOIN research_packets f ON f.job_key=d.job_key
+    WHERE u.job_key=? AND p.id=? AND p.publishedAt<=?`)
+    .get(out.task.jobKey, out.task.report.id, out.task.cutoff)
+  if (!row) return false
+  const prior: Evidence = JSON.parse(String(row.packet))
+  const expected = sections(out.task.report.kind)
+  const parts = db.prepare(`SELECT p.kind,p.content,
+    (SELECT json_group_array(observation_id) FROM citations c WHERE c.draft_id=p.draft_id AND c.position=p.position) AS ids
+    FROM parts p WHERE p.draft_id=? AND position<? ORDER BY position`).all(row.base_draft,expected.length)
+    .map(p => ({kind: p.kind as Part['kind'], content:String(p.content), observations:JSON.parse(String(p.ids)) as number[]}))
+  if (parts.length!==expected.length || parts.some((p,i) => !p.content.startsWith(expected[i]+'\n') ||
+    p.observations.some(id => !prior.facts.some(f => f.id === id)))) throw Error('invalid_revision_parent')
+  const revision: Revision = {
+    mode: row.mode as Revision['mode'], title:String(row.title), baseVersion:Number(row.version),
+    baseCutoff:String(row.cutoff), basePublishedAt:String(row.publishedAt), parts,
+    headings:JSON.parse(String(row.headings)), inputs:JSON.parse(String(row.inputs)), replaced: [],
+  }
+  out.revision = revision
+  const old = new Set(revision.inputs.map(i=>i.replaces))
+  revision.replaced = prior.facts.filter(f => old.has(f.id))
+    .map(({id,indicator,period,basis,unit,value,knownAt,source,url}) =>
+      ({id,indicator,period,basis,unit,value,knownAt,source,url}))
+  const read = db.prepare('SELECT release_id FROM observations WHERE id=?')
+  const checked = new Map<number, Evidence['facts']>()
+  for (const {id} of revision.inputs) {
+    const release = Number(read.get(id)?.release_id)
+    if (!checked.has(release)) {
+      const batch = evaluateRelease(db, release, out.task.cutoff)
+      if (!batch.verified) throw Error('source_conflict')
+      checked.set(release, project(batch))
+    }
+    const fact = checked.get(release)!.find(f => f.id===id)
+    if (!fact || fact.knownAt<=revision.baseCutoff) throw Error('invalid_revision_input')
+    out.facts.push({ ...fact, timing: !fact.releasedAt ? 'observed' :
+      fact.releasedAt<=revision.baseCutoff ? 'background' : 'released' })
+  }
+  const cited = new Set(parts.flatMap(p=>p.observations))
+  out.facts.push(...prior.facts.filter(f => cited.has(f.id) && !old.has(f.id)))
+  out.history = prior.history
+  out.gaps.push(...prior.gaps.filter(g=>/采集时间|抽样|上期定稿|事件定稿|回查原稿/.test(g)))
+  out.gaps.push('本次仅补入列明的核验资料，其他证据及上期对照沿用原版。')
+  return true
 }
 
 function history(db: DatabaseSync, out: Evidence) {
@@ -170,8 +229,9 @@ export function buildEvidence(db: DatabaseSync, assignment: Assignment): Evidenc
   const task = { report: { kind, id, period, eventFamily }, startsAt, cutoff: instant(cutoff), targetAt, level, jobKey, version }
   const out: Evidence = { task, facts: [], history: [], calendar: [], announcement: null, gaps: [] }
   if (kind === 'event') event(db, out)
-  else periodic(db, out)
-  history(db, out)
+  else if (!supplement(db, out)) periodic(db, out)
+  coverageGaps(out)
+  if (!out.revision) history(db, out)
   const horizon = kind === 'daily' ? new Date(Date.parse(period + 'T23:59:59.999+08:00')).toISOString()
     : new Date(Date.parse(cutoff) + day * (kind === 'weekly' ? 7 : 35)).toISOString()
   // A discovery window is only useful while its specific release is missing.

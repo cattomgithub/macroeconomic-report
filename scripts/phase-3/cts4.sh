@@ -7,10 +7,11 @@ usage() {
   echo "npm run cts4 -- release CN-PMI|US-NFP|US-CPI" >&2
   echo "npm run cts4 -- monitor | calendar | editions | flashes | event FAMILY PERIOD" >&2
   echo "npm run cts4 -- research | research-agent | research-start | research-stop | report REPORT_ID" >&2
+  echo "npm run cts4 -- site | site-start | site-stop | site-restart" >&2
   exit 1
 }
 case "$#" in
-  1) case "$1" in status|check|plan|audit|releases|agent|start|stop|restart|monitor|calendar|editions|flashes|research|research-agent|research-start|research-stop) ;; *) usage ;; esac ;;
+  1) case "$1" in status|check|plan|audit|releases|agent|start|stop|restart|monitor|calendar|editions|flashes|research|research-agent|research-start|research-stop|site|site-start|site-stop|site-restart) ;; *) usage ;; esac ;;
   2) case "$1" in
        report) case "$2" in ''|-*|*[!A-Za-z0-9_-]*) usage ;; esac ;;
        pause|resume) case "$2" in ''|-*|*[!a-z0-9-]*) usage ;; esac ;;
@@ -30,6 +31,8 @@ root="$HOME/Library/Application Support/macroeconomic-report"
 node="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node"
 cd "$root/p4-20261228/app"
 case "$1" in
+  site) exec "$node" scripts/phase-8/site.ts status ;;
+  site-start|site-stop|site-restart) exec "$node" scripts/phase-8/site.ts "${1#site-}" ;;
   research) exec "$node" server/research.ts audit "$root/resident.sqlite" ;;
   report) exec "$node" server/research.ts read "$root/resident.sqlite" "$2" ;;
   research-agent) exec "$node" scripts/phase-5/agent.ts status ;;

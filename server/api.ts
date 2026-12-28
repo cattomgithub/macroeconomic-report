@@ -1,4 +1,5 @@
 import Fastify from 'fastify'
+import { resolve } from 'node:path'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { and, eq, lte } from 'drizzle-orm'
 import { dataset, needsMigration, openReader } from './db.ts'
@@ -21,6 +22,9 @@ import { agenda, monitorStatus, readEvent } from './monitor/reading.ts'
 import { listEditions } from './monitor/editions.ts'
 import { listFlashes } from './monitor/flashes.ts'
 import { readerRoutes } from './reader/routes.ts'
+import { verifySiteBundle } from './reader/site.ts'
+import { readerAllowed, readerArguments, type ReaderAccess } from './operations/private.ts'
+import { verifyResidentDatabase } from './recovery.ts'
 
 type Period = { period: string }
 type Cutoff = { asOf?: string }
@@ -35,24 +39,38 @@ function cutoff(value?: string) {
 }
 
 // No worker, model, write connection or third-party credentials in this process.
-export function buildApi(path: string) {
-  const db = openReader(path, 'report')
+export function buildApi(path: string, access?: ReaderAccess) {
+  const db = openReader(path, access ? 'current' : 'report')
   const mode = dataset(db)
-  const monitor = !needsMigration(db)
-  const orm = drizzle({ client: db })
-  const app = Fastify({ logger: false })
+  const app = Fastify({
+    logger: false,
+    // Routing errors occur before onRequest. Never echo a bad URL or query.
+    frameworkErrors(error, _request, reply) {
+      reply.raw.writeHead(error.statusCode === 414 ? 414 : 400, {
+        'Cache-Control': 'no-store', 'Content-Type': 'application/json',
+      })
+      reply.raw.end('{"error":"invalid_request"}')
+    },
+  })
   app.addHook('onClose', async () => db.close())
-  app.addHook('onRequest', async (_req, reply) => {
+  app.addHook('onRequest', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     reply.header('Referrer-Policy', 'no-referrer')
     reply.header('X-Content-Type-Options', 'nosniff')
     reply.header('Cross-Origin-Resource-Policy', 'same-origin')
+    if (access && !readerAllowed(request, access)) {
+      return reply.code(403).send({ error: 'forbidden' })
+    }
     reply.header('X-Report-Dataset', mode)
   })
   app.setErrorHandler((_error, _request, reply) => reply.code(500).send({ error: 'read_failed' }))
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }))
   readerRoutes(app, db)
+  // Do not register the data, task, or audit APIs on a private reading site.
+  if (access) return app
 
+  const monitor = !needsMigration(db)
+  const orm = drizzle({ client: db })
   for (const [route, read] of Object.entries({ calendar: agenda, editions: listEditions, flashes: listFlashes })) {
     app.get<{ Querystring: Cutoff }>('/api/' + route, ({ query }, reply) => {
       if (!monitor) return reply.code(503).send({ error: 'migration_required' })
@@ -224,8 +242,21 @@ export function buildApi(path: string) {
 }
 
 if (import.meta.main) {
-  if (process.argv.length !== 3) throw new Error('npm start -- FILE')
-  const app = buildApi(process.argv[2])
-  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void app.close())
-  console.log(await app.listen({ host: '127.0.0.1', port: 3100 }))
+  const [file, ...args] = process.argv.slice(2)
+  try {
+    const site = file === '--private' ? readerArguments(args, 'service') : null
+    if (!site && (!file || args.length)) throw Error('npm start -- FILE')
+    if (site) {
+      verifySiteBundle(resolve(import.meta.dirname, '..'), process.getuid!())
+      verifyResidentDatabase(site.db)
+    }
+    const app = buildApi(site?.db ?? file, site?.access)
+    for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void app.close())
+    const address = await app.listen({ host: '127.0.0.1', port: site?.access.port ?? 3100 })
+    if (!site) console.log(address)
+  } catch (error) {
+    if (file !== '--private') throw error
+    console.error('private_site_unavailable')
+    process.exitCode = 1
+  }
 }

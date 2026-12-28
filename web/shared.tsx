@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import type { ReaderItem } from '../server/reader/reports.ts'
 import { Icon } from './icon.tsx'
 
@@ -95,7 +104,7 @@ export function useRead<T>(url: string) {
     let active = true
     set((old) => ({ url, busy: true, response: old.url === url ? old.response : undefined }))
     async function run() {
-      let error = '无法连接本机阅读服务，请检查连接后重试。'
+      let error = '无法连接阅读服务，请检查连接后重试。'
       try {
         const res = await fetch('/api/reader/' + url, { signal, cache: 'no-store' })
         if (!res.ok) {
@@ -133,14 +142,23 @@ export function useRead<T>(url: string) {
   return { ...(url === load.url ? load : ({ url, busy: true } as Load<T>)), refresh }
 }
 
-export function Feedback({ load, what }: { load: ReturnType<typeof useRead>; what: string }) {
+export function Feedback({
+  load,
+  what,
+  focusTarget,
+}: {
+  load: ReturnType<typeof useRead>
+  what: string
+  focusTarget?: RefObject<HTMLElement | null>
+}) {
   const retrying = useRef(false)
   useEffect(() => {
     if (retrying.current && !load.busy && !load.error && load.response) {
-      document.getElementById('content')?.focus()
+      const target = focusTarget?.current ?? document.getElementById('content')
+      target?.focus()
       retrying.current = false
     }
-  }, [load.busy, load.error, load.response])
+  }, [load.busy, load.error, load.response, focusTarget])
   if (load.error || (retrying.current && load.busy))
     return (
       <div className="notice">

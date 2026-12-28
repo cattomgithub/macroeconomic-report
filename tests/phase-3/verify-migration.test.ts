@@ -61,10 +61,10 @@ it('完整对照 009 备份和恢复库，升级仅增加迁移与新表', async
   expect(readFileSync(target).equals(restored)).toBe(true)
   openWriter(target).close()
   const migrated = verifyMigration(source, target)
-  expect(migrated).toMatchObject({ sourceMigrations: 9, targetMigrations: 15 })
+  expect(migrated).toMatchObject({ sourceMigrations: 9, targetMigrations: 16 })
   expect(migrated.addedTables).toEqual(expect.arrayContaining(['resident_pauses', 'resident_state', 'resident_tasks',
     'calendar_versions', 'research_queue', 'event_flashes']))
-  expect(migrated.tables).toContainEqual({ name: 'schema_migrations', source: 9, target: 15 })
+  expect(migrated.tables).toContainEqual({ name: 'schema_migrations', source: 9, target: 16 })
 })
 
 it('只允许显式追加，运行库正在写入时只比较已提交行', async () => {
@@ -161,7 +161,7 @@ it('010 原库只读仍可查看常驻状态，升级后新旧任务读同一版
   openWriter(target).close()
   const diff = verifyMigration(source, target)
   expect(diff.tables).toHaveLength(29)
-  expect(diff).toMatchObject({ ok: true, targetMigrations: 15, sourceMigrations: 10 })
+  expect(diff).toMatchObject({ ok: true, targetMigrations: 16, sourceMigrations: 10 })
   const current = buildApi(target)
   try {
     expect((await current.inject('/api/calendar')).json().calendar).toEqual([])

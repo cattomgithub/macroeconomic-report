@@ -23,6 +23,11 @@
     "replay": "node server/replay.ts",
     "start": "node server/api.ts",
     "test:phase6": "vitest run tests/phase-6",
+    "test:phase7": "vitest run tests/phase-7",
+    "test:phase8": "vitest run tests/phase-8",
+    "reader:revisions": "node scripts/phase-7/seed.ts",
+    "recovery": "node scripts/phase-8/recovery.ts",
+    "site": "node scripts/phase-8/site.ts",
     "test:browser": "npm run build && playwright test",
     "reader:sample": "node scripts/phase-6/seed.ts"
   },

@@ -69,3 +69,13 @@ it('研究状态与定稿分开读取，研究进程独立起停，不允许远�
     expect(run(args).status).toBe(1)
   }
 })
+
+it('阅读站仅允许管理已安装的配置，不能通过参数修改私网权限', () => {
+  const run = command()
+  expect(run(['site']).lines).toEqual(['scripts/phase-8/site.ts','status'])
+  for (const op of ['start','stop','restart']) {
+    expect(run(['site-'+op]).lines).toEqual(['scripts/phase-8/site.ts',op])
+  }
+  expect(run(['site-install']).status).toBe(1)
+  expect(run(['site-stop','other']).status).toBe(1)
+})

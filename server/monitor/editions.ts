@@ -75,6 +75,14 @@ export function scheduleEditions(db: DatabaseSync, from: string, now: string, ki
   })
 }
 
+export function queueSupplement(db: DatabaseSync, report: Report, startsAt: string, cutoff: string, version: number) {
+  if (!db.isTransaction || report.kind === 'event' || version < 2) throw Error('invalid_supplement')
+  // A supplementary edition has no second scheduled embargo. The existing
+  // queue requires target_at > cutoff. Allow the next clock tick to publish.
+  const targetAt = new Date(Date.parse(instant(cutoff)) + 1).toISOString()
+  return schedule(db, { report, startsAt, level: null, cutoff, targetAt, version }, cutoff).key
+}
+
 export function queueEvent(db: DatabaseSync, input: {
   family: string, period: string, level: 'S' | 'A', cutoff: string, now: string, version: number
 }) {
@@ -146,6 +154,7 @@ export function publishDue(db: DatabaseSync, now: string, only?: string) {
 }
 
 type Progress = Row & {
+  supplement: number,
   queuedAt: number, publishedAt: string | null, publishedVersion: number | null, superseded: number,
   draftedAt: string | null, reviewedAt: string | null, verdict: 'approved' | 'revise' | 'blocked' | null,
   activeRole: string | null, round: number | null, errorCode: string | null,
@@ -172,6 +181,7 @@ function stateAt(row: Progress, clock: number) {
 export function listEditions(db: DatabaseSync, asOf: string, reportId?: string) {
   const clock = Date.parse(instant(asOf))
   const rows = db.prepare(`SELECT ${fields}, j.created_at AS queuedAt, j.max_attempts AS maxAttempts,
+    EXISTS(SELECT 1 FROM report_revisions u WHERE u.job_key=q.job_key) AS supplement,
     current.role AS activeRole,current.round,
     CASE WHEN a.finished_at<=:clock THEN a.error_code END AS errorCode,
     a.attempt, a.outcome, a.lease_until AS leaseUntil, a.finished_at AS finishedAt, d.created_at AS draftedAt,
@@ -197,7 +207,7 @@ export function listEditions(db: DatabaseSync, asOf: string, reportId?: string) 
     const state = note ? 'with_reservations' : stateAt(row, clock)
     return { ...unpack(row), state, superseded: !!row.superseded, round: note ? 3 : row.round,
       ...(note && { availableAt: String(note.availableAt), verdict: note.verdict }), errorCode: row.errorCode,
-      overdue: state !== 'superseded' && (row.publishedAt ?? String(note?.availableAt ?? asOf)) > row.targetAt,
+      overdue: !row.supplement && state !== 'superseded' && (row.publishedAt ?? String(note?.availableAt ?? asOf)) > row.targetAt,
       queuedAt: new Date(row.queuedAt).toISOString(), draftedAt: row.draftedAt, reviewedAt: row.reviewedAt,
       publishedAt: row.publishedAt, publishedVersion: row.publishedVersion }
   })

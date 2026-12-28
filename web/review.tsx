@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Brief } from '../server/reader/briefs.ts'
-import type { ReaderItem } from '../server/reader/reports.ts'
+import type { ReaderItem, ReaderView } from '../server/reader/reports.ts'
 import { briefHref, changeScale, changeUnit, difference, latestPair, qualifier } from './briefCopy.ts'
 import { Notice, PhraseTitle } from './reader.tsx'
 import {
@@ -20,7 +20,7 @@ import {
 import './review.css'
 
 export function Review() {
-  const load = useRead<ReaderItem[]>('reports')
+  const load = useRead<ReaderItem[]>('views')
   const reports = load.response?.result.filter((x) => x.allocations.length)
   return (
     <>
@@ -34,7 +34,18 @@ export function Review() {
 function Published({ reports }: { reports: ReaderItem[] }) {
   const [asset, setAsset] = useState('')
   const [kind, setKind] = useState('')
-  const results = reports.filter(
+  const [versions, setVersions] = useState('latest')
+  // The archive is ordered by availability. Pick the visible edition before
+  // filtering by asset, so an earlier opinion can't stand in for a missing one.
+  const latest = new Set<string>()
+  const visible = reports.filter((r) => {
+    if (versions === 'all') return true
+    if (versions === 'first') return r.version === 1
+    if (latest.has(r.id)) return false
+    latest.add(r.id)
+    return true
+  })
+  const results = visible.filter(
     (r) => (!kind || kind === r.kind) && (!asset || r.allocations.some((a) => a.asset === asset)),
   )
   return (
@@ -52,12 +63,20 @@ function Published({ reports }: { reports: ReaderItem[] }) {
           selected={kind}
           onChange={setKind}
         />
+        <Select
+          label="版本范围"
+          options={{ latest: '各期最新', first: '首发版', all: '全部版本' }}
+          selected={versions}
+          onChange={setVersions}
+          empty={null}
+        />
         <button
           type="button"
           className="link"
           onClick={() => {
             setKind('')
             setAsset('')
+            setVersions('latest')
           }}
         >
           清除筛选
@@ -65,19 +84,78 @@ function Published({ reports }: { reports: ReaderItem[] }) {
       </search>
       <p className="meta" role="status">
         {results.length
-          ? '共 ' + results.length + ' 期。配置观点只反映当时的宏观环境，未计入资产回报。'
+          ? '共 ' +
+            new Set(results.map((r) => r.id)).size +
+            ' 期，' +
+            results.length +
+            ' 份记录。配置倾向反映当时的宏观环境。'
           : '暂无符合条件的配置观点。'}
       </p>
       {results.map((item) => {
         const next = reports.find((r) => r.previous?.id === item.id && r.previous.version === item.version)
-        return <Edition key={item.id} item={item} next={next} asset={asset} />
+        return <Edition key={item.id + ':' + item.version} item={item} next={next} asset={asset} />
       })}
     </>
   )
 }
 
+function Assessment({ view, item }: { view: ReaderView; item: ReaderItem }) {
+  const fields = [
+    ['判断变化', view.change],
+    ['支持证据', view.support],
+    ['反方证据', view.counter],
+    ['失效条件', view.invalidation],
+  ]
+  return (
+    <section className="assessment">
+      <h3>
+        {view.asset}　{view.stance ?? '见原文'}
+      </h3>
+      <a href={reportHref(item, '#part-' + view.position)}>
+        查看{view.asset}原文与引用
+        <span className="sr-only">
+          　{item.period} {versionName(item.version)}
+        </span>
+      </a>
+      <dl>
+        {fields.map(([term, text]) => (
+          <div key={term}>
+            <dt>{term}</dt>
+            <dd>{text || '见原文'}</dd>
+          </div>
+        ))}
+      </dl>
+      {fields.some(([, text]) => !text) && <p>{view.text}</p>}
+      <dl className="outcomes">
+        <div>
+          <dt>后续宏观验证</dt>
+          <dd>
+            {view.outcome || '尚无验证记录'}
+            {view.outcome && view.outcomeUrl && <Source url={view.outcomeUrl}>{view.asset}验证依据</Source>}
+          </dd>
+        </div>
+        <div>
+          <dt>资产实际表现</dt>
+          <dd>
+            {view.performance || '暂无可核验数据'}
+            {view.performance && view.performanceUrl && (
+              <Source url={view.performanceUrl}>{view.asset}行情来源</Source>
+            )}
+          </dd>
+        </div>
+      </dl>
+      {view.verifiedAt && (
+        <small>
+          最近核验 <time dateTime={view.verifiedAt}>{time(view.verifiedAt)}</time>
+        </small>
+      )}
+    </section>
+  )
+}
+
 function Edition({ item, next, asset }: { item: ReaderItem; next?: ReaderItem; asset: string }) {
   const views = item.allocations.filter((a) => !asset || a.asset === asset)
+  const edition = item.period + ' ' + names[item.kind] + ' ' + versionName(item.version)
   return (
     <section className="review-edition">
       <header>
@@ -87,12 +165,17 @@ function Edition({ item, next, asset }: { item: ReaderItem; next?: ReaderItem; a
           </strong>
           {item.version != null && <span>{versionName(item.version)}</span>}
           <span>
-            截至 <time dateTime={item.cutoff}>{time(item.cutoff)}</time>
+            数据截止 <time dateTime={item.cutoff}>{time(item.cutoff)}</time>
+          </span>
+          <span>
+            {item.version === null ? '可读' : item.version === 1 ? '首发' : '更新'}{' '}
+            <time dateTime={item.availableAt}>{time(item.availableAt)}</time>
           </span>
         </div>
         <h2>
           <a href={reportHref(item)}>
             <PhraseTitle title={item.title} />
+            <span className="sr-only">　{edition}</span>
           </a>
         </h2>
         <Notice item={item} />
@@ -104,10 +187,7 @@ function Edition({ item, next, asset }: { item: ReaderItem; next?: ReaderItem; a
         )}
       </header>
       <div className="views">
-        <Table
-          title={item.period + ' ' + names[item.kind] + '配置观点'}
-          headers={['资产', '上期证据', '本期证据', '期限']}
-        >
+        <Table title={edition + '配置观点'} headers={['资产', '上期倾向', '本期倾向', '判断期限']}>
           {views.map((v) => {
             const old = item.previous?.allocations.find((a) => a.asset === v.asset)
             return (
@@ -117,7 +197,7 @@ function Edition({ item, next, asset }: { item: ReaderItem; next?: ReaderItem; a
                   {old && item.previous ? (
                     <a href={reportHref(item.previous, '#part-' + old.position)}>
                       <span className="sr-only">
-                        上期{v.asset}证据 {item.previous.period}{' '}
+                        上期{v.asset}证据 {item.previous.period} {versionName(item.previous.version)}{' '}
                       </span>
                       {old.stance ?? '见原文'}
                     </a>
@@ -128,7 +208,7 @@ function Edition({ item, next, asset }: { item: ReaderItem; next?: ReaderItem; a
                 <td>
                   <a href={reportHref(item, '#part-' + v.position)}>
                     <span className="sr-only">
-                      查看{v.asset}本期证据 {item.period}{' '}
+                      查看{v.asset}本期证据 {edition}{' '}
                     </span>
                     {v.stance ?? '见原文'}
                   </a>
@@ -138,23 +218,14 @@ function Edition({ item, next, asset }: { item: ReaderItem; next?: ReaderItem; a
             )
           })}
         </Table>
-        <details className="view-prose">
+        <details className="view-prose" key={asset} open={!!asset}>
           <summary>
-            {asset || '配置'}观点原文
-            <span className="sr-only">
-              　{item.period} {names[item.kind]}
-            </span>
+            {asset || '配置'}依据与后续核验
+            <span className="sr-only">　{edition}</span>
           </summary>
           {views.map((v) => (
-            <div key={v.position}>
-              <h3>{v.asset}</h3>
-              <p>{v.text}</p>
-              {v.outcome && <small>后续结果　{v.outcome}</small>}
-            </div>
+            <Assessment key={v.position} view={v} item={item} />
           ))}
-          {views.some((v) => !v.outcome) && (
-            <small>{views.every((v) => !v.outcome) ? '尚无验证记录。' : '部分观点尚无验证记录。'}</small>
-          )}
         </details>
         {item.previous && (
           <small>

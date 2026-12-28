@@ -46,7 +46,7 @@ export async function runCollector(db: DatabaseSync, file: string, profile: Prof
     if (stopping() || profile === 'offline') return
     try {
       const result = residentTick(db, owner)
-      if (result.processed.flash || result.scheduled || result.published) emit({ event: 'monitor', ...result })
+      if (result.processed.flash || result.scheduled || result.published || result.revisions.length) emit({ event: 'monitor', ...result })
     } catch {
       db.prepare(`UPDATE monitor_state SET last_failure=? WHERE EXISTS (SELECT 1 FROM resident_state WHERE owner=?)`)
         .run(new Date().toISOString(), owner)

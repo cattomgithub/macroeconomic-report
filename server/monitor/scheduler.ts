@@ -6,6 +6,7 @@ import { syncCalendar } from './calendar.ts'
 import { dispatchChecks } from './checks.ts'
 import { publishDue, scheduleEditions } from './editions.ts'
 import { processInputs } from './flashes.ts'
+import { scheduleRevisions } from './revisions.ts'
 
 function midnight(now: string) {
   return new Date(beijingDay(new Date(now)) + 'T00:00:00+08:00').toISOString()
@@ -23,9 +24,10 @@ function tick(db: DatabaseSync, now: string, profile: Profile) {
   const processed = processInputs(db, now, midnight(start))
   const checks = dispatchChecks(db, profile, now)
   const published = publishDue(db, now)
+  const revisions = scheduleRevisions(db, now)
   db.prepare(`INSERT INTO monitor_state(id,started_at,through_at) VALUES(1,?,?)
     ON CONFLICT(id) DO UPDATE SET through_at=excluded.through_at,last_failure=NULL`).run(start, now)
-  return { through: now, scheduled, checks, processed, published }
+  return { through: now, scheduled, checks, processed, published, revisions }
 }
 
 export function replayTick(db: DatabaseSync, now: string) {

@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { instant } from './data/store.ts'
 import { dataset, needsMigration, transaction } from './db.ts'
 import { complete, getJob, type Lease } from './jobs.ts'
+import { saveFollowups } from './research/followups.ts'
 
 export type Report = {
   id: string
@@ -97,19 +98,19 @@ export function publish(db: DatabaseSync, draftId: number, replayAt?: string): n
     const version = Number(last?.version ?? 0) + 1
     db.prepare('INSERT INTO publications (report_id, version, draft_id, published_at) VALUES (?, ?, ?, ?)')
       .run(draft.report_id, version, draftId, publishedAt)
+    saveFollowups(db, draftId)
     return version
   })
 }
 
 export function reservedRows(db: DatabaseSync, asOf: string, id?: string) {
-  if (needsMigration(db)) return []
+  if (needsMigration(db) && !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='reserved_reports'").get()) return []
   return db.prepare(`SELECT rr.* FROM reserved_reports rr
     JOIN research_queue q ON q.job_key=rr.jobKey
     WHERE (:id IS NULL OR rr.id=:id) AND rr.availableAt<=:at
     AND NOT EXISTS (SELECT 1 FROM research_queue next JOIN jobs j ON j.key=next.job_key
       WHERE next.report_id=q.report_id AND next.revision>q.revision AND j.created_at<=:clock)
-    AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.report_id=rr.id
-      AND p.draft_id>=rr.draftId AND p.published_at<=:at)
+    AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.report_id=rr.id AND p.published_at<=:at)
     AND NOT EXISTS (SELECT 1 FROM citations c JOIN observations o ON o.id=c.observation_id
       JOIN releases r ON r.id=o.release_id JOIN releases other ON other.family=r.family AND other.period=r.period
       JOIN monitor_decisions m ON m.release_id=other.id WHERE c.draft_id=rr.draftId
@@ -176,7 +177,7 @@ export function readReport(db: DatabaseSync, id: string, version?: number, asOf?
   // A revision may have been reconstructed from an older edition. Use
   // exactly the basis and revision shown in the reviewed appendix. Do not
   // expose uncited observations, private feedback or the full prompt.
-  const packet = current && db.prepare(`SELECT p.packet FROM drafts d
+  const packet = (current || db.prepare("SELECT 1 FROM sqlite_schema WHERE name='research_packets'").get()) && db.prepare(`SELECT p.packet FROM drafts d
     JOIN research_packets p ON p.job_key=d.job_key WHERE d.id=?`).get(draftId)
   if (packet) {
     const frozen: import('./research/types.ts').Evidence = JSON.parse(String(packet.packet))

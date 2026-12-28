@@ -1,7 +1,7 @@
 import { lstatSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { dataset, openReader } from '../../server/db.ts'
+import { dataset, openReader, type Dataset } from '../../server/db.ts'
 import { assertIntegrity } from '../../server/recovery.ts'
 
 class VerificationError extends Error {
@@ -23,7 +23,7 @@ function schema(db: DatabaseSync, name: 'original' | 'main') {
   return { migrations, tables }
 }
 
-function compare(db: DatabaseSync, allowAppend: boolean) {
+function compare(db: DatabaseSync, allowAppend: boolean, exact: boolean) {
   const before = schema(db, 'original')
   const after = schema(db, 'main')
   // Keep the old column definitions, primary keys, immutable-data triggers,
@@ -32,6 +32,10 @@ function compare(db: DatabaseSync, allowAppend: boolean) {
       SELECT type,name,tbl_name,sql FROM original.sqlite_schema WHERE name NOT GLOB 'sqlite_*'
       EXCEPT SELECT type,name,tbl_name,sql FROM main.sqlite_schema
     ) AS changed`).get()?.changed) throw new VerificationError('schema_changed')
+  if (exact && (after.migrations !== before.migrations || db.prepare(`SELECT EXISTS(
+      SELECT type,name,tbl_name,sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*'
+      EXCEPT SELECT type,name,tbl_name,sql FROM original.sqlite_schema
+    ) AS changed`).get()?.changed)) throw new VerificationError('schema_changed')
 
   const tables = []
   const skippedTables = []
@@ -59,6 +63,16 @@ function compare(db: DatabaseSync, allowAppend: boolean) {
 }
 
 export function verifyMigration(source: string, target: string, allowAppend = false) {
+  return verifyFiles(source, target, 'live', allowAppend, false)
+}
+
+// An isolated restore must match the entire snapshot. Require a WAL target,
+// no additional schema objects, and exact rows even for operational tables.
+export function verifyRestoration(source: string, target: string, kind: Dataset) {
+  return verifyFiles(source, target, kind, false, true)
+}
+
+function verifyFiles(source: string, target: string, kind: Dataset, allowAppend: boolean, exact: boolean) {
   const input = resolve(source)
   const output = resolve(target)
   const from = lstatSync(input)
@@ -75,7 +89,7 @@ export function verifyMigration(source: string, target: string, allowAppend = fa
     if (original.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete') {
       throw new VerificationError('standalone_backup_required')
     }
-    if (dataset(original) !== 'live') throw new VerificationError('live_database_required')
+    if (dataset(original) !== kind) throw new VerificationError(kind + '_database_required')
     assertIntegrity(original)
     const db = openReader(output, 'snapshot')
     try {
@@ -84,9 +98,12 @@ export function verifyMigration(source: string, target: string, allowAppend = fa
       db.exec('PRAGMA temp_store = MEMORY')
       db.prepare('ATTACH DATABASE ? AS original').run(input)
       db.exec('BEGIN')
-      if (dataset(db) !== 'live') throw new VerificationError('live_database_required')
+      if (dataset(db) !== kind) throw new VerificationError(kind + '_database_required')
+      if (exact && db.prepare('PRAGMA main.journal_mode').get()?.journal_mode !== 'wal') {
+        throw new VerificationError('wal_required')
+      }
       assertIntegrity(db)
-      return compare(db, allowAppend)
+      return compare(db, allowAppend, exact)
     } finally { db.close() }
   } finally { original.close() }
 }

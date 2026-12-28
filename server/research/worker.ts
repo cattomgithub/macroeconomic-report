@@ -1,11 +1,12 @@
 import { evaluateRelease } from '../monitor/signals.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { dataset, transaction } from '../db.ts'
+import { missingSince } from '../data/store.ts'
 import { claim, enqueue, fail, type Lease } from '../jobs.ts'
 import { claimNextResearch, publishDue } from '../monitor/editions.ts'
 import { saveDraft, saveReview } from '../reports.ts'
 import { buildEvidence } from './evidence.ts'
-import { parseDraft, parseReview, reviewerPrompt, writerPrompt } from './templates.ts'
+import { parseDraft, parseReview, reviewerPrompt, sections, writerPrompt } from './templates.ts'
 import { runCli } from './cli.ts'
 import type { Assignment, Evidence, Feedback, Manuscript, Model, Review } from './types.ts'
 
@@ -60,7 +61,11 @@ function recheck(db: DatabaseSync, e: Evidence, at: number) {
   for (const f of e.facts) {
     const id = Number(read.get(f.id)?.release_id)
     if (!id) throw Error('source_conflict')
-    const r = checked.get(id) ?? evaluateRelease(db, id, e.task.cutoff)
+    // A later batch can carry a revised headline alongside an unchanged
+    // component. An untouched paragraph still cites the original release.
+    const retained = e.revision && f.knownAt <= e.revision.baseCutoff
+    if (retained && missingSince(db,f.indicator,f.period,f.knownAt,e.task.cutoff)) throw Error('source_conflict')
+    const r = checked.get(id) ?? evaluateRelease(db, id, retained ? f.knownAt : e.task.cutoff)
     checked.set(id, r)
     if (!r.verified || r.url !== f.url || r.knownAt !== f.knownAt || r.locator !== f.locator ||
         conflict.get(r.family, r.period, e.task.cutoff, new Date(at).toISOString())) throw Error('source_conflict')
@@ -80,6 +85,8 @@ function finalize(db: DatabaseSync, lease: Lease, e: Evidence, draft: Manuscript
     const draftId = saveDraft(db, lease, { ...draft, report, cutoff,
       createdAt: new Date(Math.max(written, Number(db.prepare('SELECT started_at FROM job_attempts WHERE token=?').get(lease.token)!.started_at))).toISOString(),
       author: identities.writer })
+    if (draft.revision) db.prepare('INSERT INTO revision_decisions VALUES(?,?,?)')
+      .run(draftId, draft.revision.mode, Number(draft.revision.changed))
     const key = 'review:' + lease.key
     enqueue(db, { key, kind: 'review', now: at })
     const approval = claim(db, key, { worker: identities.reviewer, leaseMs: 60_000, now: at })!
@@ -108,6 +115,12 @@ export async function workOnce(db: DatabaseSync, replay?: Replay, signal?: Abort
     for (;;) {
       guard(db, lease, now())
       const log = calls(db, key)
+      if (e.revision && log.some(c => c.code === 'full_research_required'
+        || (c.role === 'reviewer' && c.outcome === 'revise' && c.output &&
+          JSON.parse(JSON.parse(c.output).findings).findings.startsWith('需要全文复核')))) {
+        e.revision.mode = 'full'
+        e.revision.headings = sections(task.report.kind)
+      }
       const writers = log.filter(c => c.role === 'writer')
       const writer = writers.at(-1)
       const draft: Manuscript | null = writer?.output ? JSON.parse(writer.output) : null

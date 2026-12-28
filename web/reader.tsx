@@ -21,6 +21,7 @@ import {
 } from './shared.tsx'
 import { Evidence, FactSources, FactTable } from './evidence.tsx'
 import { Icon } from './icon.tsx'
+import { Revisions } from './revisions.tsx'
 
 export function Notice({ item }: { item: ReaderItem }) {
   if (item.suspended) return <p className="notice">已有更正或来源冲突，分析暂停。此版仅作历史查阅。</p>
@@ -44,14 +45,18 @@ function VersionLog({ item }: { item: ReaderReport }) {
           <li key={v.version}>
             <div className="between">
               {item.version === v.version ? (
-                <strong>正在阅读{versionName(v.version)}</strong>
+                <strong aria-current="true">
+                  正在阅读{v.version === 1 ? '首发版' : versionName(v.version)}
+                </strong>
               ) : (
                 <a href={reportHref({ id: item.id, version: v.version })}>
                   切换至{v.version === 1 ? '首发版' : versionName(v.version)}
                 </a>
               )}
               <small>
-                发布 {time(v.publishedAt)}，数据截止 {time(v.cutoff)}
+                {v.version === 1 ? '首发' : '更新'}{' '}
+                <time dateTime={v.publishedAt}>{time(v.publishedAt)}</time>， 数据截止{' '}
+                <time dateTime={v.cutoff}>{time(v.cutoff)}</time>
               </small>
             </div>
             <strong>{v.title}</strong>
@@ -191,10 +196,12 @@ function Summary({ item, heading: Heading = 'h2' }: { item: ReaderReport; headin
         )}
       </div>
       {fullLink ? <p className="prose opening">{lead(item.summary)}</p> : <Passage text={item.summary} />}
-      <p className="reader-change">
-        <strong>本期变化</strong>
-        {item.changes}
-      </p>
+      {(!item.version || item.version === 1) && (
+        <p className="reader-change">
+          <strong>本期变化</strong>
+          {item.changes}
+        </p>
+      )}
     </section>
   )
 }
@@ -474,7 +481,7 @@ export function Article({
       <div className="reader-tools">
         <div className="reader-publication byline">
           <span>
-            {item.version === null ? '可读' : '发布'}{' '}
+            {item.version === null ? '可读' : item.version === 1 ? '首发' : '更新'}{' '}
             <time dateTime={item.availableAt}>{time(item.availableAt)}</time>
           </span>
           <span>
@@ -485,6 +492,7 @@ export function Article({
         </div>
         {controls}
       </div>
+      {item.version && item.version > 1 && <Revisions item={item} heading={heading} />}
       {!replay && (
         <p className="meta reviewer">
           撰稿 {item.author}　审阅 {item.reviewer}　{time(item.reviewedAt)}
@@ -553,7 +561,8 @@ function ReadingCopy({ item }: { item: ReaderReport }) {
           {progress && !suspended && (
             <p className="notice">
               新版{state(progress.state)}
-              {progress.overdue && '，已过目标时间'}。下方仍为原稿，相关判断待复核。
+              {progress.overdue && '，已过目标时间'}。下方保留{versionName(item.version)}，
+              {progress.headings?.length ? progress.headings.join('、') : '相关判断'}待复核。
             </p>
           )}
           {newer && (

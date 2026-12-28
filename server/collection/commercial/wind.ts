@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { validPeriod } from '../../data/store.ts'
 import { indexIndicators } from './indices.ts'
-import { checkId, details, move, supplementalSeries, type WindSeries as Series } from './windCatalog.ts'
+import { checkId, details, gold, ismSeries, move, supplementalSeries, wtiFeb, type WindSeries as Series } from './windCatalog.ts'
 import type { Check, CheckDay, Outcome, Receipt } from './types.ts'
 
 // Only the installed official Wind Alice CLI handles authentication. This
@@ -43,13 +43,16 @@ const equity: Series[] = [...overseas,
 
 const groups: Record<string, Series[]> = {
   market, equity, cn: equity.filter(([id]) => indexIndicators.some(i => i.id === id)),
+  metals: [[checkId(gold), gold.symbol, gold.name, gold.source, gold.unit], ...market.filter(([id]) => id === 'metals.copper')],
+  ism: ismSeries,
   supplement: supplementalSeries,
   credit: supplementalSeries.filter(([id]) => details.get(id)?.basis === 'credit'),
   shipping: supplementalSeries.filter(([id]) => details.get(id)?.basis === 'shipping'),
   commodities: supplementalSeries.filter(([id]) => ['active','continuous'].includes(details.get(id)!.basis)),
 }
 const requestedSeries = (group?: string) => group === undefined ? [...market, ...overseas] : groups[group]
-export const windSeriesCount = (action: string, group?: string) => action === 'move' ? 1 : requestedSeries(group).length
+export const windSeriesCount = (action: string, group?: string) => action === 'edb' ? requestedSeries(group).length : 1
+export const monthEnd = (day: string) => new Date(Date.parse(day) + 86400000).getUTCDate() === 1
 type LocalClose = (metric: string, period: string) => { id: number, value: number } | undefined
 // Only for the two local indices. Preserve every strict mismatch.
 const twoDecimals = new Intl.NumberFormat('en-US', {
@@ -84,6 +87,7 @@ function compareCloses(metric: string, start: string, end: string, reference: Lo
 }
 
 function noteFor(metric: string, unit: string | null) {
+  if (ismSeries.some(([id]) => id === metric)) return 'survey_unit_and_vintage_unverified'
   const detail = details.get(metric)
   if (detail) return detail.note
   return unit === null ? 'unit_and_time_unverified' :
@@ -91,12 +95,15 @@ function noteFor(metric: string, unit: string | null) {
 }
 
 export function validWindCheck(c: Check, group?: string, action = 'edb') {
+  if (action === 'settlement') return group === 'clg27' && c.metric === wtiFeb.metric && c.symbol === wtiFeb.symbol &&
+    c.note === wtiFeb.note && c.kind === 'settlement' && c.delay === 'unknown' && !!c.points
   if (action === 'move') return group === undefined && c.metric === checkId(move) && c.symbol === move.symbol &&
     c.note === move.note && c.kind === 'series' && c.delay === 'unknown' && !!c.points
   if (group !== undefined && !Object.hasOwn(groups,group)) return false
   const entry = requestedSeries(group).find(([metric, code]) => c.metric === metric && c.symbol === code)
   if (!entry || c.kind !== 'series' || c.delay !== 'unknown' ||
-    ((group === 'cn' || details.has(c.metric)) && !c.points)) return false
+    ((group === 'cn' || group === 'metals' || group === 'ism' || details.has(c.metric)) && !c.points)) return false
+  if (group === 'ism' && c.points?.some(p => !monthEnd(p.day))) return false
   const local = indexIndicators.some(i => i.id === c.metric)
   if (c.points?.some(p => p.comparison !== undefined)) {
     // Earlier receipts retained strict differences even when rounded diagnostics matched.
@@ -110,10 +117,15 @@ export function validWindCheck(c: Check, group?: string, action = 'edb') {
 
 export function validWind(args: string[]) {
   const [action, start, end, group] = args
-  return ((action === 'edb' && (args.length === 3 || (args.length === 4 && Object.hasOwn(groups,group))))
-    || (action === 'move' && args.length === 3))
-    && [start, end].every(s => validPeriod(s) && s.length === 10) && start <= end
-    && end < new Date().toISOString().slice(0, 10) && Date.parse(end) - Date.parse(start) <= 6 * 86400000
+  if (![start, end].every(s => validPeriod(s) && s.length === 10) || start > end ||
+    end >= new Date().toISOString().slice(0, 10)) return false
+  const span = (Date.parse(end) - Date.parse(start)) / 86400000
+  if (action === 'edb' && group === 'ism') return args.length === 4 && monthEnd(start) && monthEnd(end) && span <= 31
+  if (span > 6) return false
+  if (action === 'settlement') return args.length === 4 && group === 'clg27' &&
+    start >= '2026-12-01' && end <= '2027-01-20'
+  return (action === 'edb' && (args.length === 3 || (args.length === 4 && Object.hasOwn(groups,group))))
+    || (action === 'move' && args.length === 3)
 }
 
 type Row = Record<string, unknown>
@@ -131,10 +143,12 @@ function failure(row: Row): Outcome {
   return 'failed'
 }
 
-function inspectMove(data: Row, start: string, end: string): Pick<Receipt, 'outcome' | 'checks'> {
-  if (data.windCode !== move.symbol || data.securityName !== move.name || data.hasMore !== false ||
+function inspectTrend(data: Row, start: string, end: string, settlement: boolean): Pick<Receipt, 'outcome' | 'checks'> {
+  const item = settlement ? wtiFeb : move
+  if (data.windCode !== item.symbol || data.securityName !== item.name || data.hasMore !== false ||
+    (settlement && (data.tradeCurrency !== wtiFeb.currency || data.startDate !== start || data.endDate !== end)) ||
     !object(data.series) || !Array.isArray(data.dates)) return { outcome: 'invalid' }
-  const values = data.series['收盘价(元)']
+  const values = data.series[settlement ? wtiFeb.field : '收盘价(元)']
   if (!Array.isArray(values) || values.length !== data.dates.length || values.length > 8) return { outcome: 'invalid' }
   const seen = new Set<string>()
   for (const [i, stamp] of data.dates.entries()) {
@@ -144,14 +158,15 @@ function inspectMove(data: Row, start: string, end: string): Pick<Receipt, 'outc
     // A non-trading start can cause the trend tool to prepend a prior bar.
     if (day < start) continue
     const raw = values[i]
-    const n = typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw
-    if (!Number.isFinite(n) || n <= 0) return { outcome: 'invalid' }
+    const n = typeof raw === 'string' && /^-?\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw
+    if (!Number.isFinite(n) || (!settlement && n <= 0)) return { outcome: 'invalid' }
     seen.add(day)
   }
   if (!seen.size) return { outcome: 'empty' }
   const days = [...seen].sort()
-  return { outcome: 'ok', checks: [{ metric: checkId(move), symbol: move.symbol, kind: 'series',
-    count: days.length, first: days[0], last: days.at(-1), delay: 'unknown', note: move.note,
+  return { outcome: 'ok', checks: [{ metric: settlement ? wtiFeb.metric : checkId(move), symbol: item.symbol,
+    kind: settlement ? 'settlement' : 'series',
+    count: days.length, first: days[0], last: days.at(-1), delay: 'unknown', note: item.note,
     points: days.map(day => ({day})) }] }
 }
 
@@ -169,19 +184,20 @@ function inspect(metrics: unknown, requested: Series[], start: string, end: stri
     seen.add(symbol)
     const { date, value } = row
     const detail = details.get(metric)
+    const monthly = requested === ismSeries
     // Keep zero/negative energy settlements distinct from absent or non-numeric cells.
     const signed = detail?.basis === 'credit' || detail?.target.startsWith('oil.') || detail?.target === 'gas.ttf'
-    if (meta.name !== name || meta.source !== source || meta.freq !== (detail?.frequency ?? '日') || (meta.unit ?? null) !== unit
+    if (meta.name !== name || meta.source !== source || meta.freq !== (monthly ? '月' : detail?.frequency ?? '日') || (meta.unit ?? null) !== unit
       || (detail?.currency && meta.currency !== detail.currency)
       || (metric === 'metals.copper' && meta.currency !== '美元')
       || !Array.isArray(date) || !Array.isArray(value) || date.length !== value.length || date.length > 7
-      || !value.every(n => Number.isFinite(n) && (signed || n > 0))
+      || !value.every(n => Number.isFinite(n) && (monthly ? n >= 0 && n <= 100 : signed || n > 0))
       || !date.every(s => typeof s === 'string' && /^\d{8}$/.test(s)) || new Set(date).size !== date.length) {
       invalid = true
       continue
     }
     const days = date.map(s => s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6))
-    if (days.some(day => !validPeriod(day) || day < start || day > end)) {
+    if (days.some(day => !validPeriod(day) || day < start || day > end || (monthly && !monthEnd(day)))) {
       invalid = true
       continue
     }
@@ -210,7 +226,8 @@ function inspect(metrics: unknown, requested: Series[], start: string, end: stri
     }
   }
   if (!checks.length) return { outcome: invalid ? 'invalid' : 'empty' }
-  const incomplete = checks.some(c => c.points?.some(p => p.comparison && p.comparison !== 'equal' &&
+  const incomplete = (requested === ismSeries && checks.some(c => c.first !== start || c.last !== end)) ||
+    checks.some(c => c.points?.some(p => p.comparison && p.comparison !== 'equal' &&
     !(p.comparison === 'different' && p.sameAtTwoDecimals === true)))
   return { outcome: checks.length === requested.length && !incomplete ? 'ok' : 'partial', checks }
 }
@@ -224,10 +241,10 @@ export async function readWind(args: string[], run: Run = runCli,
   })
   if (!valid) return receipt('invalid', 0)
   const [method, startDate, endDate, group] = args
-  const requested = requestedSeries(group)
-  const tool = method === 'move' ? 'securities_get_trend' : 'economic_get_indicator_series'
-  const params = method === 'move' ? { windCode: move.symbol, startDate, endDate }
-    : { metricCodes: requested.map(([, code]) => code), startDate, endDate }
+  const requested = method === 'edb' ? requestedSeries(group) : []
+  const tool = method === 'edb' ? 'economic_get_indicator_series' : 'securities_get_trend'
+  const params = method === 'edb' ? { metricCodes: requested.map(([, code]) => code), startDate, endDate }
+    : { windCode: method === 'move' ? move.symbol : wtiFeb.symbol, startDate, endDate }
   try {
     const result = await run(['scripts/cli.mjs', 'call', tool, JSON.stringify(params)])
     if (result.code === 'ENOENT' || result.code === 'EACCES') return receipt('unavailable', 0)
@@ -241,8 +258,8 @@ export async function readWind(args: string[], run: Run = runCli,
     // arrived while the vendor call was in flight.
     const captured = receipt('ok')
     const lookup: LocalClose | undefined = reference && ((id,day) => reference(id,day,captured.receivedAt))
-    return { ...captured, ...(method === 'move' ? inspectMove(data, startDate, endDate) :
-      inspect(data.metrics, requested, startDate, endDate, lookup)) }
+    return { ...captured, ...(method === 'edb' ? inspect(data.metrics, requested, startDate, endDate, lookup)
+      : inspectTrend(data, startDate, endDate, method === 'settlement')) }
   } catch {
     return receipt('failed')
   }

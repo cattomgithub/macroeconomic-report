@@ -1,8 +1,8 @@
 # Wind Alice 跨资产核验
 
-[适配器](../../server/collection/commercial/wind.ts)通过已安装并配置的 [Wind 官方技能](https://github.com/Wind-Alice/AliceMarket/tree/main/skills/wind-mcp-skill)调用 `economic_get_indicator_series`。MOVE 单独使用 `securities_get_trend`。只保留指标、序列代码、样本数、已核日期、对照结论、本机观测引用、核验限制和接收时刻。原始行情、响应正文、账户和错误详情均不写入采集库。使用范围见[第一阶段来源说明](../phase-1/sources.md)。[经济日历](../phase-1/wind-calendar.md)和[发布前预测](../phase-1/pmi-forecast.md)继续使用独立流程。
+[适配器](../../server/collection/commercial/wind.ts)通过已安装并配置的 [Wind 官方技能](https://github.com/Wind-Alice/AliceMarket/tree/main/skills/wind-mcp-skill)调用 `economic_get_indicator_series`。MOVE 和指定月份的 WTI 单独使用 `securities_get_trend`。只保留指标、序列代码、样本数、已核日期、对照结论、本机观测引用、核验限制和接收时刻。原始行情、响应正文、账户和错误详情均不写入采集库。使用范围见[第一阶段来源说明](../phase-1/sources.md)。[经济日历](../phase-1/wind-calendar.md)和[发布前预测](../phase-1/pmi-forecast.md)继续使用独立流程。
 
-以下命令均会联网并可能消耗账号额度。[P2 补充核验](p2-supplement.md)的 20 次授权已用完。只在新获授权后按需选一条执行。每次启动官方 CLI 一次，含首尾至多七个自然日，结束日期须早于当前 UTC 日期。缺省取十项跨资产序列，`market` 仅取波动率、外汇和铜四项，`equity` 取八项权益指数。没有自动重试、追加查询或后台轮询。
+以下命令均会联网并可能消耗账号额度。[补充核验](p2-supplement.md)与[后续核验](p2-verification.md)各自的 20 次授权均已用完。只在新获授权后按需选一条执行。每次启动官方 CLI 一次，结束日期须早于当前 UTC 日期。日、周序列含首尾至多七个自然日，月度 ISM 限一个或两个相邻月末。缺省取十项跨资产序列，`market` 仅取波动率、外汇和铜四项，`equity` 取八项权益指数。没有自动重试、追加查询或后台轮询。
 
 ```sh
 node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-21 2026-12-23
@@ -18,6 +18,16 @@ node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-21 202
 node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-21 2026-12-25 cn
 node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-17 2026-12-23 supplement
 node server/collect.ts commercial .local/observed.sqlite wind move 2026-12-17 2026-12-23
+```
+
+### 黄金、指定交割月和 ISM
+
+`metals` 仅查候选黄金 S0031645 与 LME 铜 S0029751。`settlement` 当前只接受已核对的 CLG27E.NYM，日期限 2026 年 12 月 1 日至 2027 年 1 月 20 日。定盘日历、报价单位与近月排期见[能源与金属说明](commodity-basis.md)。`ism` 只查[八项总指数与分项](commercial-pmi.md)，不以环比、国家统计局 PMI 或同名分项补齐。回执的月末日期是统计期标记。两个月中任一期缺失均不能报告整批成功。
+
+```sh
+node server/collect.ts commercial .local/observed.sqlite wind edb 2026-12-18 2026-12-24 metals
+node server/collect.ts commercial .local/observed.sqlite wind settlement 2026-12-17 2026-12-23 clg27
+node server/collect.ts commercial .local/observed.sqlite wind edb 2026-02-28 2026-03-31 ism
 ```
 
 ### 首批 12 项映射及边界

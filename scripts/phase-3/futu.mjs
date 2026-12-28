@@ -21,6 +21,9 @@ export const symbols = Object.freeze({
 })
 const states = new Set(['AUCTION', 'MAAUCTION', 'WAITING_OPEN', 'MORNING', 'REST', 'AFTERNOON', 'CLOSED', 'PRE_MARKET_BEGIN',
   'PRE_MARKET_END', 'AFTER_HOURS_BEGIN', 'AFTER_HOURS_END', 'FUTU_SWITCH_DATE', 'HK_CAS', 'CLOSE_AUCTION',
+  'STIB_AFTER_HOURS_WAIT', 'STIB_AFTER_HOURS_BEGIN', 'STIB_AFTER_HOURS_END',
+  'NIGHT_OPEN', 'NIGHT_END', 'FUTURE_DAY_OPEN', 'FUTURE_DAY_BREAK', 'FUTURE_DAY_CLOSE', 'FUTURE_DAY_WAIT_OPEN',
+  'FUTURE_NIGHT_WAIT', 'FUTURE_AFTERNOON', 'FUTURE_SWITCH_DATE', 'FUTURE_OPEN', 'FUTURE_BREAK', 'FUTURE_BREAK_OVER', 'FUTURE_CLOSE',
   'AFTERNOON_END', 'OVERNIGHT_BEGIN', 'OVERNIGHT_END', 'OVERNIGHT', 'NIGHT', 'TRADE_AT_LAST', 'TRADE_AUCTION'])
 const skippedReasons = ['invalid_symbol', 'unsupported', 'permission_denied']
 const levels = ['LV1', 'LV2', 'LV3', 'SF', 'NONE']
@@ -28,6 +31,8 @@ export const knownState = (kind, state) => kind === 'permission' ? levels.includ
   kind === 'state' && states.has(state)
 export const dailyLimit = 5
 const localDate = (ms, timeZone) => new Intl.DateTimeFormat('sv-SE', { timeZone }).format(ms)
+export const marketToday = (metric, ms) => Object.hasOwn(assets, metric) &&
+  assets[metric][1] && localDate(ms, assets[metric][1])
 const validDay = day => typeof day === 'string' && /^20\d\d-\d\d-\d\d$/.test(day) &&
   Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day)
 const asDay = n => Number.isInteger(n) ? String(n).replace(/^(20\d\d)(\d\d)(\d\d)$/, '$1-$2-$3') : null
@@ -77,7 +82,7 @@ function permission(data, now) {
 
 function daily(metric, list, now) {
   validate(Array.isArray(list) && list.length <= dailyLimit)
-  const [symbol, zone] = assets[metric], today = localDate(now, zone)
+  const [symbol, zone] = assets[metric], today = marketToday(metric, now)
   const dates = []
   let previous = ''
   for (const bar of list) {
@@ -91,7 +96,7 @@ function daily(metric, list, now) {
   const check = { metric, symbol, kind: 'daily', count: dates.length, delay: 'unknown', note }
   if (!dates.length) return { outcome: 'empty', checks: [check] }
   return { outcome: list.length < dailyLimit ? 'partial' : 'ok',
-    checks: [{ ...check, first: dates[0], last: dates.at(-1) }] }
+    checks: [{ ...check, first: dates[0], last: dates.at(-1), points: dates.map(day => ({day})) }] }
 }
 
 function batch(kind, metrics, data, skipped, now) {
@@ -109,9 +114,14 @@ function batch(kind, metrics, data, skipped, now) {
       return { ...check, note: skip?.reason ?? 'missing' }
     }
     if (kind === 'state') {
-      if (row.market_state === 'NONE') return { ...check, note: 'state_unavailable' }
+      if (row.market_state === 'NONE' || (states.has(row.market_state) && row.time_date == null)) {
+        return { ...check, note: 'state_unavailable' }
+      }
       const day = asDay(row.time_date)
       validate(states.has(row.market_state) && validDay(day))
+      // A session label can be ahead of the local clock overnight.
+      // Without an exchange session mapping, leave it unclassified.
+      if (zone && day > localDate(now, zone)) return { ...check, note: 'state_unavailable' }
       return { ...check, count: 1, state: row.market_state, first: day, last: day, note: 'market_only' }
     }
     if (row.update_time === 0) return { ...check, note: 'no_update' }
@@ -151,10 +161,19 @@ export async function probeQuote(kind, metrics, invoke = readQuote, now = Date.n
     let body = reply?.structuredContent
     if (!body && reply?.content?.length === 1) body = JSON.parse(reply.content[0].text)
     if (!data) return { ...receipt, outcome: businessError(body) }
+    const denied = [body.skipped, data.skipped].some(items => Array.isArray(items) &&
+      items.some(s => s?.reason === 'permission_denied' && codes.includes(s.code)))
     const skipped = body.skipped ?? data.skipped ?? []
-    validate(kind === 'snapshot' || (Array.isArray(skipped) && !skipped.length))
-    const summary = kind === 'permission' ? permission(data, ms) : kind === 'daily'
-      ? daily(metrics[0], data.kline_list, ms) : batch(kind, metrics, data, skipped, ms)
+    if (denied && kind !== 'snapshot') return { ...receipt, outcome: 'permission' }
+    let summary
+    try {
+      validate(kind === 'snapshot' || (Array.isArray(skipped) && !skipped.length))
+      summary = kind === 'permission' ? permission(data, ms) : kind === 'daily'
+        ? daily(metrics[0], data.kline_list, ms) : batch(kind, metrics, data, skipped, ms)
+    } catch {
+      return { ...receipt, outcome: denied ? 'permission' : 'invalid' }
+    }
+    if (denied && summary.outcome !== 'permission') return { ...receipt, outcome: 'permission' }
     return { ...receipt, ...summary }
   } catch { return { ...receipt, outcome: 'invalid' } }
 }

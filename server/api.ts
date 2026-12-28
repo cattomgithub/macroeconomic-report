@@ -7,7 +7,7 @@ import { indicators, releases } from './data/tables.ts'
 import { getJob } from './jobs.ts'
 import { listReports, readReport } from './reports.ts'
 import { coverage, matrix, summarize } from './collection/coverage.ts'
-import { channelStatus, localMetric, marketChecks, marketDay, validReviewRange } from './collection/commercial/review.ts'
+import { channelStatus, localMetric, marketChecks, marketDay, pmiChecks, validReviewRange } from './collection/commercial/review.ts'
 import { calculate } from './collection/derived.ts'
 import { recentQuality } from './collection/pipeline.ts'
 import { previewAt } from './collection/previews.ts'
@@ -70,6 +70,13 @@ export function buildApi(path: string) {
     if (!asOf) return reply.code(400).send({ error: 'invalid_cutoff' })
     db.exec('BEGIN')
     try { return { dataset: mode, ...channelStatus(db, asOf) } } finally { db.exec('ROLLBACK') }
+  })
+  app.get<{ Querystring: Period & Cutoff }>('/api/pmi-checks', ({ query }, reply) => {
+    const asOf = cutoff(query.asOf)
+    if (!asOf || !validPeriod(query.period) || query.period.length !== 7 || query.period[5] === 'Q') {
+      return reply.code(400).send({ error: 'invalid_month_or_cutoff' })
+    }
+    return { dataset: mode, ...pmiChecks(db,query.period,asOf) }
   })
   app.get<{ Querystring: Period & Cutoff }>('/api/market', ({ query }, reply) => {
     const asOf = cutoff(query.asOf)

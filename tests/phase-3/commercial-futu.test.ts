@@ -156,3 +156,46 @@ test('接收端只接纳预期标的及限定字段，SSH 中断按已用一次�
   expect(calls).toEqual([['cts4', 'futunn-p2', 'state', 'equity.hsi,fx.usdcnh']])
   expect(fail).toMatchObject({ calls: 1, outcome: 'unavailable' })
 })
+
+test('盘后撮合状态按富途的字段保存，缺日及当地尚未来到的日期保持未知', async () => {
+  const row = {code:'SH.000001',market_state:'STIB_AFTER_HOURS_END',time_date:20251226}
+  const result = await run('state',['equity.sse'],{market_state_list:[row]})
+  expect(result).toMatchObject({outcome:'ok',checks:[{state:row.market_state, note:'market_only'}]})
+  // 06:45 UTC is 01:45 in New York. A future date cannot be asserted as a morning session.
+  for (const time_date of [undefined,20251230]) {
+    const response = await run('state',[us],{market_state_list:[{code:'US..SPX', market_state:'MORNING',time_date}]})
+    expect(response).toMatchObject({outcome:'empty',checks:[{count:0,note:'state_unavailable'}]})
+  }
+  const beforeMidnight = Date.parse('2025-12-29T02:00:00.000Z')
+  const data = {market_state_list:[{code:'US..SPX',market_state:'MORNING',time_date:20251229}]}
+  const late = await probeQuote('state',[us],async()=>({reply:{structuredContent:{ret_code:0,data}}}),()=>beforeMidnight)
+  expect(late).toMatchObject({outcome:'empty',checks:[{count:0}]})
+})
+
+test('跳过的请求含明确拒绝时，即使混入不合法的行情字段也须暂停', async () => {
+  const skipped = [{code:'HK.800000',reason:'permission_denied'}]
+  for (const kind of ['daily','state','snapshot']) {
+    for (const [data,extra] of [[{skipped},{}],[{kline_list:[bar(24)]},{skipped}]]) {
+      const result = await run(kind,[hk],data,extra)
+      expect(result).toMatchObject({outcome:'permission',calls:1})
+      expect(result.checks).toBeUndefined()
+    }
+  }
+  expect((await run('state',[us],{skipped})).outcome).toBe('invalid')
+})
+
+test('日线只传实际返回的已结束日期，拒绝插入日期、错误时间、缺项、拒绝和额外报价字段', async () => {
+  const result = await run('daily',[hk],{kline_list:[22,23,24,26,29].map(bar)})
+  const check = result.checks![0]
+  expect(check.points).toEqual([22,23,24,26].map(d=>({day:'2025-12-'+d})))
+  const altered = (change: object) => readFutu(['cts4','daily',hk],async()=>JSON.stringify({
+    ...result, checks:[{...check,...change}],
+  }))
+  for (const patch of [
+    {note:'permission_denied'}, {note:'prior_local_days'}, {last:'2025-12-29'},
+    {points:check.points!.slice(1)}, {points:check.points!.toReversed()},
+    {points:check.points!.map((p,i)=>i===1 ? {...p,close_price:1234} : p)},
+    {points:check.points!.map((p,i)=>i===1 ? check.points![0] : p)},
+    {last:'2025-12-29',points:[...check.points!.slice(0,3),{day:'2025-12-29'}]},
+  ]) expect((await altered(patch)).outcome).toBe('invalid')
+})

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { dailyLimit, knownState, symbols, validQuery } from '../../../scripts/phase-3/futu.mjs'
+import { dailyLimit, knownState, marketToday, symbols, validQuery } from '../../../scripts/phase-3/futu.mjs'
 import { instant, validPeriod } from '../../data/store.ts'
 import { outcomes, type Check, type Receipt, type Outcome } from './types.ts'
 
@@ -21,10 +21,10 @@ export function validFutu([host, kind, ...metrics]: string[]) {
 }
 
 // The transport returns a small projection. Refuse extra keys or unconstrained text before recording it.
-export function validFutuCheck(c: Check, kind: string, metrics: string[], receivedAt: string) {
-  if (Object.keys(c).some(k => !['metric', 'symbol', 'kind', 'count', 'delay', 'first', 'last', 'state', 'note', 'at'].includes(k))
+export function validFutuCheck(c: Check, kind: string, metrics: string[], receivedAt: string, outcome: Outcome) {
+  if (Object.keys(c).some(k => !['metric', 'symbol', 'kind', 'count', 'delay', 'first', 'last', 'state', 'note', 'at', 'points'].includes(k))
     || c.kind !== kind || !Object.hasOwn(symbols, c.metric) || symbols[c.metric] !== c.symbol
-    || (kind === 'permission' ? !c.metric.startsWith('futu.') : !metrics.includes(c.metric))
+    || (kind === 'permission' ? !c.metric.startsWith('futu.') : c.metric.startsWith('futu.') || !metrics.includes(c.metric))
     || !Number.isInteger(c.count) || c.count < 0 || c.count > (kind === 'daily' ? dailyLimit : 1)
     || !c.note || !notes.includes(c.note) || !c.delay || !['delayed', 'realtime', 'unknown'].includes(c.delay)
     || (c.delay !== 'unknown' && kind !== 'snapshot')
@@ -32,6 +32,26 @@ export function validFutuCheck(c: Check, kind: string, metrics: string[], receiv
     || (!!c.state !== (c.count > 0 && ['permission', 'state'].includes(kind)))
     || (c.at !== undefined && instant(c.at) > receivedAt)
     || (!!c.at !== (c.count > 0 && ['permission', 'snapshot'].includes(kind)))) return false
+  if (c.note === 'permission_denied' && (c.count || outcome !== 'permission')) return false
+  if (kind === 'state' && c.count) {
+    const today = marketToday(c.metric,Date.parse(receivedAt))
+    if (c.note !== 'market_only' || !c.last || (today && c.last > today)) return false
+  }
+  if (kind === 'daily') {
+    const today = marketToday(c.metric,Date.parse(receivedAt))
+    const bars = c.count + Number(c.note === 'current_day_excluded')
+    if (!today || !['current_day_excluded','prior_local_days'].includes(c.note) ||
+        (c.count && (!c.last || c.last >= today)) || bars > dailyLimit ||
+        outcome !== (!c.count ? 'empty' : bars === dailyLimit ? 'ok' : 'partial')) return false
+  }
+  // Legacy receipts have only the range. Never infer gaps from a count.
+  if (c.points !== undefined) {
+    const days = c.points
+    if (kind !== 'daily' || !Array.isArray(days) || !days.length || days.length !== c.count ||
+      !days.every((p, i) => p && Object.keys(p).length === 1 && typeof p.day === 'string' &&
+        p.day.length === 10 && validPeriod(p.day) && (!i || p.day > days[i-1].day)) ||
+      c.first !== days[0].day || c.last !== days.at(-1)?.day) return false
+  }
   if (c.first === undefined && c.last === undefined) {
     return !c.count || kind === 'permission' || (kind === 'snapshot' && c.metric === 'fx.usdcnh')
   }
@@ -57,7 +77,7 @@ export async function readFutu(args: string[], run: Run = remote): Promise<Recei
       || (!calls && (!['unavailable', 'auth'].includes(outcome) || checks.length))
       || (['ok', 'partial'].includes(outcome) && (!checks.some(c => c.count) ||
         (kind !== 'permission' && checks.length !== metrics.length)))
-      || checks.some(c => !validFutuCheck(c, kind, metrics, receivedAt))) return fail('invalid')
+      || checks.some(c => !validFutuCheck(c, kind, metrics, receivedAt, outcome))) return fail('invalid')
     return { provider, action, calls, outcome, receivedAt, ...(checks.length && { checks }) }
   } catch { return fail('invalid') }
 }

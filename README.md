@@ -3,10 +3,11 @@ Macroeconomic Report
 
 ## 第三阶段
 
-[P2 补充核验](docs/phase-3/p2-supplement.md)支持两条境内指数逐日对照，分开列出 9 条信用、波动率、航运与商品序列的可读性和口径差异。[P2 首轮](docs/phase-3/p2.md)接入 Wind、富途、南方基金 ETFirst 和同花顺。四个渠道只按需读取。同花顺的上证综指、沪深 300 收盘序列仅供本人在本机查看。以下命令只读本机已采集的数据，不使用账号额度。
+[P2 后续核验](docs/phase-3/p2-verification.md)支持按月查 [20 项商业 PMI 原稿](docs/phase-3/commercial-pmi.md)，按日核对黄金下午场、四种期货近月、航运排期和富途日线。[P2 补充核验](docs/phase-3/p2-supplement.md)记录两条境内指数逐日对照。[P2 首轮](docs/phase-3/p2.md)接入 Wind、富途、南方基金 ETFirst 和同花顺。四个渠道只按需读取。同花顺的上证综指、沪深 300 收盘序列仅供本人在本机查看。以下命令只读已有记录，不使用账号额度。
 
 ```sh
-npm run collect -- market-checks .local/observed.sqlite 2026-12-17 2026-12-25
+npm run collect -- pmi-checks .local/observed.sqlite 2026-03
+npm run collect -- market-checks .local/observed.sqlite 2026-12-17 2026-12-31
 npm run collect -- channels .local/observed.sqlite
 npm run collect -- market .local/observed.sqlite 2026-12-23
 npm run collect -- leads .local/observed.sqlite

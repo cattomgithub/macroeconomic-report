@@ -2,8 +2,12 @@ import type { DatabaseSync } from 'node:sqlite'
 import { instant, observationAt, validPeriod } from '../../data/store.ts'
 import { coverage } from '../coverage.ts'
 import { calculate } from '../derived.ts'
+import { frontMonths } from './frontMonth.ts'
+import { goldCalendar } from './goldCalendar.ts'
 import { indexIndicators } from './indices.ts'
-import { details } from './windCatalog.ts'
+import { commercialPmi } from './pmi.ts'
+import { shippingCalendar } from './shippingCalendar.ts'
+import { benchmarkReferences, checkId, details, gold, goldIdentifiedAt, ismSeries, wtiFeb } from './windCatalog.ts'
 import { providers, type CheckDay } from './types.ts'
 
 export function localMetric(id: string) {
@@ -90,7 +94,7 @@ function dayEvidence(db: DatabaseSync, period: string, asOf: string) {
       row_number() OVER (PARTITION BY c.metric,r.provider,c.kind ORDER BY r.received_at DESC,r.id DESC) AS pos
     FROM commercial_checks c JOIN commercial_receipts r ON r.id=c.receipt_id
     LEFT JOIN commercial_check_days d ON d.receipt_id=c.receipt_id AND d.metric=c.metric AND d.day=:period
-    WHERE r.received_at<=:asOf AND r.outcome IN ('ok','partial') AND c.kind IN ('daily','series','snapshot')
+    WHERE r.received_at<=:asOf AND r.outcome IN ('ok','partial') AND c.kind IN ('daily','series','snapshot','settlement')
       AND (d.day IS NOT NULL OR (c.samples>0 AND
         NOT EXISTS (SELECT 1 FROM commercial_check_days e WHERE e.receipt_id=c.receipt_id AND e.metric=c.metric)
         AND (:period IN (c.first_day,c.last_day) OR
@@ -102,6 +106,25 @@ function dayEvidence(db: DatabaseSync, period: string, asOf: string) {
 }
 
 type Evidence = ReturnType<typeof dayEvidence>[number]
+
+// Link by the vendor's observation month, independently of the original
+// publisher's release date and edition. No equality or vintage is inferred.
+export function pmiChecks(db: DatabaseSync, period: string, asOf: string) {
+  const report = commercialPmi(period, asOf)
+  const end = new Date(Date.UTC(Number(period.slice(0,4)), Number(period.slice(5)), 0)).toISOString().slice(0,10)
+  const evidence = dayEvidence(db,end,asOf)
+  const rows = report.rows.map(row => {
+    const series = ismSeries.find(([metric]) => metric === 'candidate.' + row.id)
+    const match = series && evidence.find(c => c.provider === 'wind' && c.kind === 'series' &&
+      c.metric === series[0] && c.symbol === series[1])
+    const vendorCheck = series && match ? {
+      status: 'candidate_only', provider: 'wind', symbol: series[1], name: series[2], source: series[3],
+      unit: series[4], vintage: null, periodEnd: end, receivedAt: match.receivedAt, note: match.note,
+    } : null
+    return { ...row, vendorCheck }
+  })
+  return { ...report, vendorTargets: rows.filter(r => r.vendorCheck).length, rows }
+}
 
 function currentCheck({ comparison, referenceId, rounded, ...check }: Evidence, id?: number) {
   if (comparison === null) {
@@ -125,6 +148,46 @@ function supplementFor(evidence: Evidence[]) {
       ...meta, status: meta.candidate ? 'candidate_only' : 'checked_only', receivedAt: row.receivedAt,
     }] : []
   })
+}
+
+type Calendar = ReturnType<typeof frontMonths>
+
+// Allow the EDB continuous series and a specific delivery to coexist. The
+// calendar identifies what to look for, never what the active series used.
+function contractChecks(day: string, evidence: Evidence[], calendar: Calendar) {
+  const checks = supplementFor(evidence)
+  return calendar.products.flatMap(product => {
+    const rolling = checks.find(c => c.target === product.target)
+    const sample = product.target === wtiFeb.target && evidence.find(c => c.provider === 'wind' &&
+      c.metric === wtiFeb.metric && c.symbol === wtiFeb.symbol && c.kind === 'settlement')
+    if (!rolling && !sample) return []
+    const expected = product.contracts.find(c => c.dates.includes(day))
+    const excluded = product.excludedDates.find(d => d.day === day)
+    return [{
+      day, target: product.target, expectedContract: expected?.contract ?? null,
+      expectedDelivery: expected?.deliveryMonth ?? null, excluded: excluded?.reason ?? null,
+      rolling: rolling ? { symbol: rolling.symbol, basis: rolling.basis, contract: null } : null,
+      specific: sample ? {
+        ...wtiFeb, receivedAt: sample.receivedAt, status: 'candidate_only',
+        alignment: excluded ? 'calendar_conflict' : !expected ? 'unknown' :
+          expected.contract === wtiFeb.contract ? 'front_month' : 'other_month',
+      } : null,
+    }]
+  })
+}
+
+function londonInputs(day: string, asOf: string, evidence: Evidence[]) {
+  const calendar = goldCalendar(day, asOf)
+  const copper = evidence.some(e => e.metric === 'metals.copper' && e.kind === 'series' &&
+    e.note === 'cash_settlement_time_unverified')
+  const candidate = evidence.some(e => e.provider === 'wind' && e.kind === 'series' &&
+    e.metric === checkId(gold) && e.symbol === gold.symbol)
+  const conflict = candidate && (calendar.status === 'no_auction' || calendar.status === 'no_pm')
+  const scheduled = calendar.status === 'scheduled'
+  // An explicit PM benchmark is required, even on days with an auction.
+  const goldPm = scheduled && evidence.some(e => e.metric === 'metals.gold' && e.kind === 'series')
+  return { ...calendar, copper, goldPm, sameDate: copper && goldPm, candidate, conflict,
+    candidateSameDate: scheduled && candidate && copper }
 }
 
 export function marketDay(db: DatabaseSync, period: string, asOf: string, local = false) {
@@ -151,8 +214,11 @@ export function marketDay(db: DatabaseSync, period: string, asOf: string, local 
     return { ...common, value: null, status: localMetric(id) && session?.is_open === 0 ? 'closed'
       : matched.some(c => c.comparison !== 'missing_vendor') ? 'checked_only' : status === '权限受限' ? 'restricted' : 'missing' }
   })
+  const calendar = frontMonths(period,period,asOf)
   return { period, asOf, alignment: 'local_trading_date', simultaneous: false, rows,
-    supplementaryChecks: supplementFor(evidence) }
+    supplementaryChecks: supplementFor(evidence), london: londonInputs(period,asOf,evidence),
+    shipping: shippingCalendar(period,asOf), frontMonths: calendar,
+    contractChecks: contractChecks(period,evidence,calendar) }
 }
 
 // Bound a review to a month of dates. Reading the indexed receipt history
@@ -169,7 +235,10 @@ export function marketChecks(db: DatabaseSync, from: string, to: string, asOf: s
   const series = [...details.values()].map(s => ({
     ...s, dates: [] as string[], latestReceipt: null as string | null,
   }))
-  const copperGold: Array<{day: string, copper: boolean, goldPm: boolean, sameDate: boolean}> = []
+  const london: ReturnType<typeof londonInputs>[] = []
+  const shipping: ReturnType<typeof shippingCalendar> = []
+  const calendar = frontMonths(from,to,asOf)
+  const contracts: ReturnType<typeof contractChecks> = []
   for (let t = Date.parse(from); t <= Date.parse(to); t += 86400000) {
     const day = new Date(t).toISOString().slice(0,10)
     const evidence = dayEvidence(db,day,asOf)
@@ -187,20 +256,21 @@ export function marketChecks(db: DatabaseSync, from: string, to: string, asOf: s
       const receivedAt = String(check.receivedAt)
       if (!entry.latestReceipt || receivedAt > entry.latestReceipt) entry.latestReceipt = receivedAt
     }
-    // The only accepted gold leg is the research catalog's London PM
-    // benchmark. Never use an AM, spot or generic gold quote as a proxy.
-    const copper = evidence.some(e => e.metric === 'metals.copper' && e.kind === 'series' &&
-      e.note === 'cash_settlement_time_unverified')
-    const goldPm = evidence.some(e => e.metric === 'metals.gold' && e.kind === 'series')
-    if (copper || goldPm) copperGold.push({ day, copper, goldPm, sameDate: copper && goldPm })
+    london.push(londonInputs(day,asOf,evidence))
+    shipping.push(...shippingCalendar(day,asOf))
+    contracts.push(...contractChecks(day,evidence,calendar))
   }
   const passed = comparisons.filter(c => ['exact_match','precision_match'].includes(c.verdict)).length
   return {
     from, to, asOf, source: 'Wind Alice 万得金融数据服务', retention: 'checks_only',
     indices: { reference: '同花顺金融数据 API', decimals: 2, passed, comparisons },
-    series: series.map(s => ({ ...s,
+    series: series.filter(s => s.symbol !== gold.symbol || asOf >= goldIdentifiedAt || s.dates.length).map(s => ({ ...s,
       status: !s.dates.length ? 'not_checked' : s.candidate ? 'candidate_only' : 'checked_only' })),
-    copperGold: { zone: 'Europe/London', simultaneous: false, matchedDays: copperGold.filter(c => c.sameDate).length,
-      inputs: copperGold },
+    frontMonths: calendar, contractChecks: contracts, shipping, references: benchmarkReferences(asOf),
+    copperGold: { zone: 'Europe/London', simultaneous: false, matchedDays: london.filter(c => c.sameDate).length,
+      inputs: london.filter(c => c.copper || c.goldPm).map(({ day,copper,goldPm,sameDate }) => ({ day,copper,goldPm,sameDate })),
+      candidateMatchedDays: london.filter(c => c.candidateSameDate).length,
+      candidateDates: london.filter(c => c.candidateSameDate).map(c => c.day),
+      calendarConflicts: london.filter(c => c.conflict).map(c => c.day), calendar: london },
   }
 }

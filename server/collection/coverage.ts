@@ -69,7 +69,7 @@ const usLabor = group('美国', labor)
 const usMoney = group('美国', money)
 const usFiscal = group('美国', fiscal)
 const usTrade = group('美国', trade)
-const ism = licensed('ISM', '分项历史和定时使用权限待核')
+const ism = licensed('ISM', '2026 年 2、3 月原稿字段及 Wind 月末样本已核。供应商单位、版本及历史使用权限待核')
 const bls = pending('BLS', '直连受阻，待核定日原稿和自动取数')
 const nfpNote = '2026 年 3 月 BLS 原版 PDF 摘要表 A、B 已核，归档直连受阻'
 const cpiNote = '定日原稿已核，直连受阻，支持导入已核文本'
@@ -126,7 +126,7 @@ const cnFiscal = group('中国', fiscal)
 const cnTrade = group('中国', trade)
 const nbs = pending('国家统计局', '待核定日原稿和自动读取条件')
 const pbc = pending('中国人民银行', '待核发布时间和自动读取条件')
-const sp = licensed('标普全球 PMI', '付费细项或历史归档授权待核')
+const sp = licensed('标普全球 PMI', '2026 年 2、3 月已核原稿字段及解禁时刻。自动读取和历史归档授权待核')
 const customs = '海关总署'
 
 const china: Row[] = [
@@ -200,8 +200,8 @@ const eurostat = verified('Eurostat', '已取现行序列，不能据此还原�
 const europe: Row[] = [
   ...[['ea', '欧元区'], ['de', '德国'], ['fr', '法国']].flatMap(([id, name]) => [
     listed(55, id + '.gdp.qoq', eurostat, eaGrowth, name + '实际 GDP'),
-    eaGrowth(57, id + '.pmi.manufacturing', name + ' HCOB 制造业 PMI', '月', '点', '初值与终值分开', sp),
-    eaGrowth(57, id + '.pmi.services', name + ' HCOB 服务业 PMI', '月', '点', '初值与终值分开', sp),
+    eaGrowth(57, id + '.pmi.manufacturing', name + '制造业 PMI', '月', '点', '初终值分开，2026 年 2 月署 HCOB、3 月署 S&P Global', sp),
+    eaGrowth(57, id + '.pmi.services', name + '服务业 PMI', '月', '点', '初终值分开，2026 年 2 月署 HCOB、3 月署 S&P Global', sp),
   ]),
   listed(55, 'de.manufacturing', verified('Eurostat', 'NACE C，现行版', true), eaGrowth),
   eaGrowth(55, 'eu.south.services', '南欧服务业景气', '月', '点', '按成员国比较',
@@ -318,11 +318,11 @@ const global: Row[] = [
     verified('美国财政部、日本财务省', '4 月 10 日同日报价复算为 187.1 bp，两地收盘时刻不同')),
   calculation(rates, 24, 'us.net_liquidity', '美元净流动性代理', '周',
     verified('美联储、纽约联储', '按 4 月 8 日三项输入复算，代理值不等于银行准备金')),
-  rates(104, 'us.hy.oas', '美国高收益债利差', '日', '基点', '美国高收益债综合指数期权调整利差，待核 H0A0 Govt OAS',
+  rates(104, 'us.hy.oas', '美国高收益债利差', '日', '基点', 'H0A0 Govt OAS，相对美国国债即期曲线',
     checkedSeries('us.hy.oas','ICE BofA')),
   vol(105, 'vol.vix', 'VIX', '日', '点', '股票隐含波动率指数收盘',
     licensed('Cboe，经 Wind Alice、富途牛牛', '均核到日频样本，Wind 单位、收盘时刻及留存权限待核')),
-  vol(105, 'vol.move', 'MOVE', '日', '点', '美债隐含波动率指数收盘', checkedSeries('vol.move','ICE')),
+  vol(105, 'vol.move', 'MOVE', '日', '点', '标准一个月期美债隐含波动率指数收盘', checkedSeries('vol.move','ICE')),
   fx(106, 'fx.dxy', '美元指数 DXY', '日', '点', '美元指数收盘，区别于贸易加权美元',
     licensed('Wind Alice', '已核日频样本，ICE 收盘口径及留存权限待核'), 'B'),
   fx(106, 'fx.usdcnh', 'USD/CNH', '日', '离岸人民币/美元', '离岸人民币即期，同一报价时点',
@@ -338,10 +338,10 @@ const global: Row[] = [
   goods(108, 'metals.comex_copper', 'COMEX 铜', '日', '美分/磅', '近月结算价，另记换月与换算',
     checkedSeries('metals.comex_copper','CME COMEX'), 'B'),
   goods(109, 'metals.gold', '黄金', '日', '美元/金衡盎司', '伦敦下午定盘',
-    licensed('LBMA、IBA', 'Wind EDB 仅见美元上午定盘，证券目录未确认下午场。留存权限待核'), 'B'),
+    checkedSeries('metals.gold','LBMA、IBA'), 'B'),
   goods(107, 'gas.ttf', '欧洲 TTF 天然气', '日', '欧元/兆瓦时', '近月合约结算，标记换月', checkedSeries('gas.ttf','ICE Endex'), 'B'),
   calculation(goods, null, 'metals.copper_gold', '铜金比', '日',
-    pending('LME 铜、伦敦黄金', '严格公式要求同一估值时刻。伦敦同日可配对性另核，缺下午金价'), 'B'),
+    pending('LME 铜、伦敦黄金', '严格公式要求同一估值时刻。候选同日配对 4 天，12 月 24 日与下午场日历冲突，正式配对 0 天'), 'B'),
   ...[['sp500', '标普 500'], ['nasdaq', '纳斯达克综合指数'], ['hsi', '恒生指数']]
     .map(([id, name]) => equity(null, 'equity.' + id, name, '日', '点', '价格指数，当地收盘', market, 'B')),
   ...['equity.csi300','equity.sse'].map(id => listed(null, id, indexSource, equity)),

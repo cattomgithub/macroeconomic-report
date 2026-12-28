@@ -127,9 +127,18 @@ export function archiveBatch(db: DatabaseSync, batch: Batch) {
       Object.keys(r).every(k => ['provider','action','receivedAt','outcome','calls','checks','leads'].includes(k)))
     if (checks.length) requireValid(r.calls === 1 && ['ok','partial'].includes(r.outcome))
     if (r.outcome === 'ok') requireValid(checks.length === windSeriesCount(action,group) &&
-      checks.every(c => c.count > 0 && c.note !== 'sample_differs_from_local_closes'))
-  } else requireValid(checks.every(c => c.points === undefined))
-  if (r.provider === 'futu') requireValid(['state','daily','snapshot','permission'].includes(action))
+      checks.every(c => c.count > 0 && c.note !== 'sample_differs_from_local_closes' &&
+        (group !== 'ism' || (c.first === target && c.last === end))))
+  } else if (r.provider !== 'futu') requireValid(checks.every(c => c.points === undefined))
+  if (r.provider === 'futu') {
+    requireValid(['state','daily','snapshot','permission'].includes(action) && r.action.split(':').length <= 2 &&
+      Object.keys(r).every(k => ['provider','action','receivedAt','outcome','calls','checks'].includes(k)))
+    if (checks.length) requireValid(r.calls === 1 && checks.every(c =>
+      validFutuCheck(c,action,[target ?? c.metric],r.receivedAt,r.outcome)))
+    if (checks.some(c => c.points !== undefined)) {
+      requireValid(action === 'daily' && !!target && checks.length === 1)
+    }
+  }
   const localDay = new Date(Date.parse(r.receivedAt) + 9 * 3600000).toISOString().slice(0,10)
   const numeric = r.provider === 'fuyao' && ['ok', 'empty', 'partial'].includes(r.outcome)
   if (!numeric) requireValid(!batch.rows?.length && !batch.days?.length)
@@ -160,7 +169,6 @@ export function archiveBatch(db: DatabaseSync, batch: Batch) {
         (!c.state || /^[A-Z0-9_]{1,32}$/.test(c.state)) && (!c.note || /^[a-z_]{1,64}$/.test(c.note)) &&
         ((!c.first && !c.last) || (c.first && c.last && date(c.first) && date(c.last) && c.first <= c.last &&
           c.last <= localDay && c.count > 0 && c.count <= 1 + (Date.parse(c.last) - Date.parse(c.first)) / 86400000)))
-      if (r.provider === 'futu') requireValid(validFutuCheck(c,action,[target ?? c.metric],r.receivedAt))
       if (r.provider === 'fuyao') requireValid(c.kind === 'daily' && Object.entries(equitySymbols)
         .some(([symbol,id]) => c.symbol === symbol && c.metric === id) && !c.state && !c.at &&
         ['calendar_matched','missing_sessions','missing_symbol'].includes(c.note ?? ''))

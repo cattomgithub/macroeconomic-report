@@ -19,7 +19,7 @@ node server/collect.ts commercial .local/observed.sqlite futu cts4 daily equity.
 - [当前 K 线](https://open.futunn.com/zh-cn/api/quote/realtime/cur-kline)按单标的获取至多五根未复权日 K，固定 `ktype=2`、`autype=0`。逐根检查代码、有限正数、日期、毫秒时间戳、顺序和是否重复。只统计早于当地当前日期的日线，排除可能尚未结束的当日。未以营业日历证明无缺口，未核对指数公司最终收盘发布时间。外汇暂缺统一的日切定义，禁用日线入口。
 - [目标机脚本](../../scripts/phase-3/futu.mjs)在返回 SSH 前完成筛选，只传核验状态、标的、计数和时间信息。传输中断时按最多一次计入调用。商业回执只供本人核对，不进入原始观测和派生计算，不留原始价格、账户信息、响应正文及令牌。
 
-## 2026 年 12 月 28 日实测
+## 2026 年 12 月 28 日首轮实测
 
 北京时间 14:45:14 至 14:47:08，检查工具目录后发起 **9 次业务查询**。其中市场状态和行情快照各批量查询一次，另有七次单标的日线查询。最后一次日经 225 日线返回 `permission`，立即停止。未使用剩余的一次额度。实际扣量未查。所有快照延迟标记均为 `unknown`。
 
@@ -38,3 +38,19 @@ node server/collect.ts commercial .local/observed.sqlite futu cts4 daily equity.
 实测使用 `sh scripts/phase-1/mac-session.sh cts4 futunn-p2` 加上动作及逗号分隔的指标 ID。七条日线回执的动作名在本地补入所请求的指标 ID，其余字段不变。通过 `readFutu` 回放全部十条脱敏结果，包括一次工具目录检查，逐条比对一致。港股和沪市各标的排除了 12 月 28 日盘中日线。六个品种共核到 27 根以往交易日的日线，未验证长期行情存档权限、OAuth 长期自动续期、交易所传输延时或无人值守采集。
 
 离线验收使用 `node_modules/.bin/vitest run tests/phase-3/commercial-futu.test.ts`、`node --test scripts/phase-1/futunn.test.mjs scripts/phase-1/mac-session.test.mjs scripts/phase-1/calendar.test.mjs`、`npm run build`、`sh -n scripts/phase-1/mac-session.sh` 和 `git diff --check`。10 项新增测试和 27 项关联测试通过，覆盖参数白名单、敏感信息过滤、市场时区、快照与日线区分、权限、业务限流和断连。仅变更后台接入，没有执行浏览器、辅助技术或 WCAG 验收。
+
+## 同日手动复核
+
+用户单独允许最多 5 次，只查已有会话和原先可读品种。通过固定动作的 `readFutu` 手动执行，保留原库权限暂停和先前拒绝记录。下表为北京时间，未复测日经或 TOPIX。
+
+| 次序 | 时间 | 结果 |
+| --- | --- | --- |
+| 1 | 16:39:40 | 权限目录检查返回 `unavailable`，未发起业务请求。不能据此判断所有产品的授权 |
+| 2 | 16:40:42 | 批量状态未通过校验，保留 `invalid`，无品种状态入库 |
+| 3 | 16:41:38 | 上表前七个品种全部有快照，延时标志仍未知 |
+| 4 | 16:44:11 | 补齐[官方市场状态字典](https://open.futunn.com/zh-cn/api/quote/naming-dictionary)后，七项状态均可识别。两条沪市指数返回 `STIB_AFTER_HOURS_END`，仅作为市场级别的盘后状态 |
+| 5 | 16:45:18 | 标普 500 返回 12 月 18、21、22、23、24 日五根日线。只留确切日期，不留收盘价 |
+
+实测共 4 次业务调用。第一次状态响应没有保存原文，不能追溯断定失败的唯一原因。[当日复测](p2-verification.md)证明此前登录会话可用。两轮成功读取相隔接近两小时，没有观察到实际令牌轮换，不能认定[自动续期与默认期限](https://open.futunn.com/zh-cn/mcp-docs/authentication)已经过验证。
+
+新版日线保存实际返回的本地交易日。未结束的当地日期仍被剔除，旧回执不补日期。状态日超过当地日或缺少日期时，标记 `state_unavailable`，避免用夜盘交易日认定次日上午已经开市。明确权限拒绝即使出现在跳过标的列表中，也会触发项目当日暂停。以上拒绝路径只用合成样本测试。

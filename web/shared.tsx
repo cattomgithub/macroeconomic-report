@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ReaderItem } from '../server/reader/reports.ts'
+import { Icon } from './icon.tsx'
 
 export const search = new URLSearchParams(location.search)
 export const replay = document.documentElement.dataset.dataset === 'replay'
@@ -13,6 +14,7 @@ export const metricHref = (id: string) => '/data?' + new URLSearchParams({ metri
 export const versionName = (v: number | null) => (v === null ? '附保留意见' : '第 ' + v + ' 版')
 export const encode = encodeURIComponent
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 12 })
+const percentage = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 const clock = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Shanghai',
   year: 'numeric',
@@ -29,7 +31,8 @@ export function time(value?: string | null, seconds = false) {
 }
 export function value(n?: number | null, unit = '', sign = false) {
   if (n == null || !Number.isFinite(n)) return '暂无'
-  const num = n && Math.abs(n) < 1e-12 ? n.toString() : number.format(n)
+  const formatter = unit === '%' && Math.abs(n) >= 0.0001 ? percentage : number
+  const num = n && Math.abs(n) < 1e-12 ? n.toString() : formatter.format(n)
   return (sign && n > 0 ? '+' : '') + num + (unit && unit !== '%' ? ' ' : '') + unit
 }
 export function state(code: string) {
@@ -215,7 +218,10 @@ export function Keyword({
   return (
     <div className="field grow">
       <label htmlFor={id}>{label}</label>
-      <input type="search" name="q" id={id} value={query} onChange={(e) => onChange(e.target.value)} />
+      <div className="query">
+        <Icon name="search" />
+        <input type="search" name="q" id={id} value={query} onChange={(e) => onChange(e.target.value)} />
+      </div>
     </div>
   )
 }
@@ -251,7 +257,7 @@ export function Source({ url, children }: { url?: string | null; children: React
   return safe ? (
     <a href={url!} target="_blank" rel="noopener noreferrer">
       {children}
-      <span aria-hidden="true"> ↗</span>
+      <Icon name="external-link" />
       <span className="sr-only">（新标签页）</span>
     </a>
   ) : (
@@ -259,12 +265,77 @@ export function Source({ url, children }: { url?: string | null; children: React
   )
 }
 
-export function Table({ title, headers, children }: { title: string; headers: string[]; children: ReactNode }) {
-  const id = useId()
+// Only add a chart tab stop when keyboard scrolling is actually needed.
+// Tables can also overflow vertically and keep their named region at all sizes.
+export function ScrollArea({
+  label,
+  type,
+  children,
+}: {
+  label: string
+  type: 'sheet' | 'graph'
+  children: ReactNode
+}) {
+  const hint = useId()
+  const ref = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState(false)
+  useLayoutEffect(() => {
+    const area = ref.current!
+    // The chart SVG is redrawn by a second ResizeObserver. Its previous
+    // size can outlive the frame, so measure the layout box itself here.
+    const check = () => {
+      const width =
+        type === 'graph' && area.firstElementChild ? area.firstElementChild.clientWidth : area.scrollWidth
+      setWide(width > area.clientWidth + 1)
+    }
+    // Establish the scroll hint and accessible description before the first
+    // paint, rather than changing the reader's region as it starts traversal.
+    check()
+    const observer = new ResizeObserver(check)
+    observer.observe(area)
+    if (area.firstElementChild) observer.observe(area.firstElementChild)
+    return () => observer.disconnect()
+  }, [type])
+  const focusable = type === 'sheet' || wide
   return (
-    <div className="sheet" role="region" tabIndex={0} aria-labelledby={id}>
+    <>
+      {wide && (
+        <small className="scroll-hint" id={hint}>
+          可横向滚动查看完整{type === 'sheet' ? '表格' : '图表'}
+        </small>
+      )}
+      <div
+        className={type}
+        ref={ref}
+        role={focusable ? 'region' : undefined}
+        tabIndex={focusable ? 0 : undefined}
+        aria-label={focusable ? label : undefined}
+        aria-describedby={wide ? hint : undefined}
+        onFocus={(event) => {
+          if (wide && event.target !== event.currentTarget && !event.target.closest('dialog')) {
+            event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+          }
+        }}
+      >
+        {children}
+      </div>
+    </>
+  )
+}
+
+export function Table({
+  title,
+  headers,
+  children,
+}: {
+  title: string
+  headers: string[]
+  children: ReactNode
+}) {
+  return (
+    <ScrollArea label={title} type="sheet">
       <table>
-        <caption id={id}>{title}</caption>
+        <caption>{title}</caption>
         <thead>
           <tr>
             {headers.map((h) => (
@@ -276,7 +347,7 @@ export function Table({ title, headers, children }: { title: string; headers: st
         </thead>
         <tbody>{children}</tbody>
       </table>
-    </div>
+    </ScrollArea>
   )
 }
 

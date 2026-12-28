@@ -6,6 +6,7 @@ import { sourceConflict } from '../collection/conflicts.ts'
 import { coverage, type Coverage } from '../collection/coverage.ts'
 import { localDate } from '../collection/csv.ts'
 import { combine, definitions } from '../collection/derived.ts'
+import { calendarDay } from '../collection/historyCalendar.ts'
 import { sessions } from '../collection/historySessions.ts'
 import { displayBasis } from '../collection/releaseBasis.ts'
 import { shift } from '../collection/schedule.ts'
@@ -82,6 +83,7 @@ export interface ReaderMarket extends ReaderIndicator {
   previousPeriod: string | null
   change: number | null
   changeUnit: string
+  spark?: { period: string; value: number | null }[]
 }
 
 const dictionary = new Map(catalog.map((entry) => [entry.id, entry]))
@@ -134,9 +136,9 @@ type Read = (id: string) => Fact[]
 
 // A request-local cache shares e.g. the same 10Y vintage across the curve and
 // breakeven. Keep the homepage query bounded, without skipping a withdrawn cell.
-function observations(db: DatabaseSync, asOf: string, recent = false): Read {
+function observations(db: DatabaseSync, asOf: string, limit?: number): Read {
   const spans = db.prepare(`SELECT DISTINCT o.period FROM observations o JOIN releases r ON r.id=o.release_id
-    WHERE o.indicator_id=? AND r.known_at<=? ORDER BY o.period DESC LIMIT 2`)
+    WHERE o.indicator_id=? AND r.known_at<=? ORDER BY o.period DESC LIMIT ?`)
   const cache = new Map<string, Fact[]>()
   return (id) => {
     const prior = cache.get(id)
@@ -144,7 +146,7 @@ function observations(db: DatabaseSync, asOf: string, recent = false): Read {
     const entry = dictionary.get(id)
     const row = inventory.get(id)
     if (!entry || !row || access(row)) return []
-    const from = recent ? spans.all(id, asOf).at(-1)?.period : '1000-01'
+    const from = limit ? spans.all(id, asOf, limit).at(-1)?.period : '1000-01'
     const facts = from
       ? observationHistory(db, id, String(from), '9999-Q4', asOf).filter(
           (f) => f.source.id === entry.sourceId && f.indicator.family === entry.family,
@@ -378,8 +380,46 @@ function publicationDates(db: DatabaseSync, asOf: string) {
 const highlights = ['us.ust.10y', 'fx.eurusd', 'jp.jgb.10y', 'us.ust.10y_2y', 'fx.usdjpy', 'de.bond.10y']
 const rank = (id: string) => (highlights.includes(id) ? highlights.indexOf(id) : highlights.length)
 
-export function readerMarkets(db: DatabaseSync, asOf: string): ReaderMarket[] {
-  const read = observations(db, instant(asOf), true)
+const sparkLimit = 30
+
+// The same disclosure and calculation rules as the detail series apply.
+// A missing observation on a known trading day breaks the line, a holiday
+// does not. Never bridge an unverified interval or a change in measurement.
+function sparkline(row: Coverage, read: Read, asOf: string, last: ReaderPoint): ReaderMarket['spark'] {
+  const { points } = series(row, read, asOf)
+  if (points.at(-1)?.period !== last.period || points.at(-1)?.value !== last.value) return
+  const families = inputs(row).map((id) => dictionary.get(id)!.family)
+  const result: NonNullable<ReaderMarket['spark']> = []
+  for (let i = points.length - 1; i >= 0 && result.length < sparkLimit; i--) {
+    const p = points[i]
+    if (p.scope !== last.scope || p.basis !== last.basis) break
+    if (
+      p.selected &&
+      last.selected &&
+      (p.selected.unit !== last.selected.unit ||
+        p.selected.adjustment !== last.selected.adjustment ||
+        p.selected.annualized !== last.selected.annualized)
+    )
+      break
+    const newer = result.at(-1)
+    if (newer) {
+      for (let t = Date.parse(newer.period) - 86_400_000; t > Date.parse(p.period); t -= 86_400_000) {
+        const period = new Date(t).toISOString().slice(0, 10)
+        const states = families.map((family) => calendarDay(family, period))
+        if (states.includes('unknown')) return result.reverse()
+        if (states.includes('closed')) continue
+        result.push({ period, value: null })
+        if (result.length === sparkLimit) return result.reverse()
+      }
+    }
+    result.push({ period: p.period, value: p.value })
+  }
+  return result.reverse()
+}
+
+export function readerMarkets(db: DatabaseSync, asOf: string, withSpark = false): ReaderMarket[] {
+  const read = observations(db, instant(asOf), 2)
+  const history = withSpark ? observations(db, asOf, sparkLimit) : null
   const stale = publicationDates(db, asOf)
   const result: ReaderMarket[] = []
   for (const row of coverage) {
@@ -402,6 +442,7 @@ export function readerMarkets(db: DatabaseSync, asOf: string): ReaderMarket[] {
       previousPeriod: comparable ? prior.period : null,
       changeUnit: rate ? '基点' : indicator.unit,
       change: comparable ? Number(((value - prior.value!) * (rate ? 100 : 1)).toFixed(8)) : null,
+      ...(history && latest && value !== null ? { spark: sparkline(row, history, asOf, latest) } : {}),
     })
   }
   return result.sort(

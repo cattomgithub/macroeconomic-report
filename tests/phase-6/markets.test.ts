@@ -6,6 +6,7 @@ import { initializeCatalog } from '../../server/collection/catalog.ts'
 import { coverage } from '../../server/collection/coverage.ts'
 import { ecbSample } from '../../server/collection/ecb.ts'
 import { euWageSample } from '../../server/collection/euWages.ts'
+import { calendarDay } from '../../server/collection/historyCalendar.ts'
 import { jgbSample } from '../../server/collection/jgb.ts'
 import { parseTreasury } from '../../server/collection/treasury.ts'
 import { releases } from '../../server/data/fixtures.ts'
@@ -13,6 +14,7 @@ import { recordRelease } from '../../server/data/store.ts'
 import type { Release } from '../../server/data/types.ts'
 import { openReader, openWriter } from '../../server/db.ts'
 import { upsertCalendar, type CalendarInput } from '../../server/monitor/calendar.ts'
+import { frontPage } from '../../server/reader/desk.ts'
 import { readerIndicators, readerMarkets, readerSeries } from '../../server/reader/markets.ts'
 
 const friday = '2026-04-10T21:00:00.000Z'
@@ -164,6 +166,55 @@ it('仅在已核交易日应到后标记滞后，区分零、负值、休市与�
   ])
 })
 
+it('仅首页提供迷你图所需的期次和值，保留已核交易日的缺值、零值与派生项缺口', () => {
+  const db = fixture([
+    ...parseTreasury(
+      '2026-04',
+      'US-UST',
+      'Date,2 Yr,10 Yr\n04/07/2026,0.02,0\n04/09/2026,N/A,0.01\n04/10/2026,0.01,-0.01',
+      friday,
+    ),
+    ...parseTreasury('2026-04', 'US-UST', 'Date,2 Yr,10 Yr\n04/13/2026,0,0', monday),
+  ])
+  const home = frontPage(db, monday).markets
+  expect(home.map(({ spark, ...quote }) => quote)).toEqual(readerMarkets(db, monday))
+  expect(readerMarkets(db, monday).every((m) => !('spark' in m))).toBe(true)
+  expect(home.find((m) => m.id === 'us.ust.10y_2y')?.spark).toEqual([
+    { period: '2026-04-07', value: -2 },
+    { period: '2026-04-08', value: null },
+    { period: '2026-04-09', value: null },
+    { period: '2026-04-10', value: -2 },
+    { period: '2026-04-13', value: 0 },
+  ])
+  const early = readerMarkets(db, friday, true)
+  expect(early.find((m) => m.id === 'us.ust.10y')?.spark?.at(-1)).toEqual({
+    period: '2026-04-10',
+    value: -0.01,
+  })
+  expect(early.filter((m) => m.value === null).every((m) => !('spark' in m))).toBe(true)
+})
+
+it('首页趋势最多保留最近 30 个交易日，行情数值和涨跌不受历史窗口影响', () => {
+  const dates = Array.from({ length: 59 }, (_, i) =>
+    new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10),
+  ).filter((day) => calendarDay('US-UST', day) === 'expected')
+  const rows = ['01', '02'].flatMap((month) => {
+    const csv = dates
+      .filter((day) => day.slice(5, 7) === month)
+      .map((day) => month + '/' + day.slice(8) + '/2026,3,4')
+      .join('\n')
+    return parseTreasury('2026-' + month, 'US-UST', 'Date,2 Yr,10 Yr\n' + csv, friday)
+  })
+  const db = fixture(rows)
+  const quotes = readerMarkets(db, friday, true)
+  expect(quotes.map(({ spark, ...quote }) => quote)).toEqual(readerMarkets(db, friday))
+  expect(quotes.filter((q) => q.value !== null)).toHaveLength(3)
+  for (const quote of quotes.filter((q) => q.value !== null)) {
+    expect(quote.spark?.map((p) => p.period)).toEqual(dates.slice(-30))
+    expect(quote.spark?.at(-1)).toEqual({ period: quote.period, value: quote.value })
+  }
+})
+
 it('报价日期不能替代实际采集时间，日债与交叉汇率均保留来源', () => {
   const db = fixture([...ecbSample, ...jgbSample])
   const symbol = 'fx.usdjpy'
@@ -266,10 +317,11 @@ it('本机专用、待授权及其派生项即使有观测亦不返回数值或�
     })),
   )
   const lookup = readerIndicators(db, end)
-  const prices = readerMarkets(db, end)
+  const prices = readerMarkets(db, end, true)
   for (const id of [...rows.map(([id]) => id), 'metals.copper_gold']) {
     expect(lookup.find((r) => r.id === id)?.reason).toContain('授权')
     expect(prices.find((r) => r.id === id)).toMatchObject({ value: null, knownAt: null, change: null })
+    expect(prices.find((r) => r.id === id)).not.toHaveProperty('spark')
     expect(readerSeries(db, id, end)).toMatchObject({ points: [], reason: expect.stringContaining('授权') })
   }
   expect(JSON.stringify([lookup, prices])).not.toMatch(/1234567|3456789|private-locator/)

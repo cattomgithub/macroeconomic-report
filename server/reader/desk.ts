@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { catalog } from '../collection/catalog.ts'
+import { localDate } from '../collection/csv.ts'
 import { providers } from '../collection/commercial/types.ts'
 import { residentStatus } from '../collection/residentStatus.ts'
 import { listEditions } from '../monitor/editions.ts'
@@ -7,7 +8,7 @@ import { listFlashes } from '../monitor/flashes.ts'
 import { agenda, monitorStatus, readEvent } from '../monitor/reading.ts'
 import type { FlashFact } from '../monitor/signals.ts'
 import { readerIndex, readerReport } from './reports.ts'
-import { readerMarkets, sourceLink } from './markets.ts'
+import { readerMarkets, readerSeries, sourceLink } from './markets.ts'
 
 type Flash = Omit<ReturnType<typeof listFlashes>[number], 'content'> & {
   content: {
@@ -35,7 +36,9 @@ function eventName(family: string, flash?: Flash | null) {
   if (flash?.content.title) return flash.content.title
   if (Object.hasOwn(labels, family)) return labels[family]
   if (!definition) return family
-  return definition.name.startsWith(definition.economy) ? definition.name : definition.economy + definition.name
+  return definition.name.startsWith(definition.economy)
+    ? definition.name
+    : definition.economy + definition.name
 }
 
 export function calendar(db: DatabaseSync, asOf: string) {
@@ -53,28 +56,40 @@ export function calendar(db: DatabaseSync, asOf: string) {
       .all({ at: asOf })
       .map((r) => r.family + '/' + r.period),
   )
-  const hasConflict = (row: { family: string; period: string }) => conflicts.has(row.family + '/' + row.period)
+  const hasConflict = (row: { family: string; period: string }) =>
+    conflicts.has(row.family + '/' + row.period)
   const flashes = (listFlashes(db, asOf) as Flash[]).map((flash) => {
     const entry = events.get(flash.href)
     events.delete(flash.href)
     const work = editions.get(flash.jobKey)
+    const conflict = hasConflict(flash)
+    const fact = !conflict && flash.content.facts?.find((f) => !f.scope && f.period === flash.period)
     return {
       family: flash.family,
       period: flash.period,
       level: flash.level,
       time: flash.publishedAt,
-      state: hasConflict(flash) ? 'source_conflict' : (work?.state ?? 'queued'),
+      state: conflict ? 'source_conflict' : (work?.state ?? 'queued'),
       overdue: work?.overdue ?? false,
       name: eventName(flash.family, flash),
       flash: true,
       date: null,
       zone: null,
       status: entry?.status ?? null,
+      attribution: null,
+      reading: fact ? { name: fact.name, basis: fact.basis, value: fact.value, unit: fact.unit } : null,
     }
   })
+  // The monitoring queue orders by first check. A discovery window (e.g.
+  // PBC) is not a publication date and must not interrupt the dated agenda.
+  const day = (r: (typeof schedule)[number]) =>
+    r.plannedAt ? localDate('Asia/Shanghai', r.plannedAt) : (r.date ?? '9999-99-99')
+  const plans = [...events.values()].sort(
+    (a, b) => day(a).localeCompare(day(b)) || (a.plannedAt ?? 'Z').localeCompare(b.plannedAt ?? 'Z'),
+  )
   return [
     ...flashes,
-    ...Array.from(events.values(), (row) => ({
+    ...plans.map((row) => ({
       family: row.family,
       period: row.period,
       level: catalog.find((i) => i.family === row.family)?.level ?? null,
@@ -86,6 +101,8 @@ export function calendar(db: DatabaseSync, asOf: string) {
       date: row.date,
       zone: row.zone,
       status: row.status,
+      attribution: row.attribution ?? null,
+      reading: null,
     })),
   ]
 }
@@ -109,6 +126,7 @@ function publicFlash(row: Flash) {
       usage,
       url: sourceLink(url),
       missingIndicators,
+      missingIndicatorNames: missingIndicators?.map((id) => catalog.find((i) => i.id === id)?.name ?? id),
       facts:
         facts?.map(
           ({
@@ -152,6 +170,51 @@ function publicFlash(row: Flash) {
   }
 }
 
+// Keep the monthly stock and year-to-quarter release separate. Reference
+// values are earlier observations, never a proxy for this event's actual.
+function priorReadings(db: DatabaseSync, family: string, period: string, asOf: string) {
+  const frequencies = period.includes('Q')
+    ? ['季', '随更新']
+    : period.length === 7
+      ? ['月']
+      : ['日', '周', '会议', '事件', '操作日']
+  return catalog
+    .filter((i) => i.family === family && frequencies.includes(i.frequency))
+    .flatMap(({ id }) => {
+      const series = readerSeries(db, id, asOf)
+      if (!series) return []
+      const { name, basis, unit } = series.indicator
+      const earlier = series.points.filter(
+        (p) => p.period < period && !p.scope && (!p.selected || p.selected.releasePeriod < period),
+      )
+      const latest = earlier.at(-1)
+      // Do not bridge a change of basis, mix scopes, or backfill a withdrawn value.
+      const start = earlier.findLastIndex((p) => p.basis !== latest?.basis) + 1
+      const points = earlier
+        .slice(start)
+        .slice(-24)
+        .map((p) => ({
+          period: p.period,
+          value: p.value,
+          reason: p.reason,
+          url: p.selected?.url ?? null,
+          source: p.selected?.source ?? null,
+          vintage: p.selected?.vintage ?? null,
+        }))
+      return [
+        {
+          id,
+          name,
+          basis: latest?.basis ?? basis,
+          unit,
+          points,
+          reason: series.reason ?? (points.length ? null : '暂无同口径历史数据'),
+          usage: latest?.selected?.usage ?? null,
+        },
+      ]
+    })
+}
+
 export function eventPage(db: DatabaseSync, family: string, period: string, asOf: string) {
   const event = readEvent(db, family, period, asOf)
   if (!event) return null
@@ -161,6 +224,7 @@ export function eventPage(db: DatabaseSync, family: string, period: string, asOf
     family,
     period,
     flash: flash && publicFlash(flash),
+    history: flash ? [] : priorReadings(db, family, period, asOf),
     timeline: event.timeline.map(publicFlash),
     status,
     calendar,
@@ -178,9 +242,11 @@ export function frontPage(db: DatabaseSync, asOf: string) {
   const latest = reports[0]
   const edition = listEditions(db, asOf).find((e) => e.report.kind === 'daily' && !e.superseded)
   return {
-    reports: reports.filter((r, i) => i < 12 || ['weekly', 'monthly', 'quarterly'].includes(r.kind)).slice(0, 18),
+    reports: reports
+      .filter((r, i) => i < 12 || ['weekly', 'monthly', 'quarterly'].includes(r.kind))
+      .slice(0, 18),
     latest: latest ? readerReport(db, latest.id, latest.version ?? undefined, asOf) : null,
-    markets: readerMarkets(db, asOf),
+    markets: readerMarkets(db, asOf, true),
     calendar: calendar(db, asOf),
     edition: edition ?? null,
     lastDaily: reports.find((r) => r.kind === 'daily') ?? null,

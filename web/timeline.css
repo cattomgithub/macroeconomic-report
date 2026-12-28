@@ -1,0 +1,69 @@
+@layer components {
+  .data-interval,
+  .data-interval fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  .data-interval {
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+  }
+  @container (max-width: 45rem) {
+    .data-interval {
+      display: contents;
+    }
+    .data-interval fieldset:not(:only-child) {
+      flex: 1 0 100%;
+    }
+    .data-interval .meta {
+      font-size: 0.8125rem;
+    }
+  }
+  .data-interval fieldset {
+    border: none;
+    padding: 0;
+    margin: 0;
+    min-inline-size: 0;
+    gap: 0.25rem;
+  }
+  .data-interval input {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    min-block-size: 0;
+    margin: 0;
+    padding: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .data-interval label {
+    position: relative;
+    align-content: center;
+    min-inline-size: var(--target);
+    min-block-size: var(--target);
+    text-align: center;
+    margin: 0;
+    padding-inline: clamp(0.25rem, 1.2cqi, 0.875rem);
+    border-radius: var(--radius);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .data-interval label:hover {
+    color: var(--ink);
+    background: var(--wash);
+  }
+  .data-interval label:has(:checked) {
+    color: var(--accent);
+    background: var(--soft);
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+  }
+  .data-interval label:has(:focus-visible) {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+}

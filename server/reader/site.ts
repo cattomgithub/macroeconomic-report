@@ -21,10 +21,9 @@ export function site(app: FastifyInstance, mode: Dataset) {
   }
   const assets = new URL('./assets/', index)
   for (const file of readdirSync(assets, { withFileTypes: true })) {
-    if (!file.isFile() || !/^[\w.-]+\.(js|css)$/.test(file.name)) continue
+    if (!file.isFile() || !/^[\w.-]+\.(?:js|css)$/.test(file.name)) continue
+    const type = file.name.endsWith('.css') ? 'text/css' : 'text/javascript'
     const bytes = readFileSync(new URL(file.name, assets))
-    app.get('/assets/' + file.name, (_req, reply) =>
-      reply.type(file.name.endsWith('.css') ? 'text/css' : 'text/javascript').send(bytes),
-    )
+    app.get('/assets/' + file.name, (_req, reply) => reply.type(type).send(bytes))
   }
 }

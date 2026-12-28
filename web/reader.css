@@ -1,0 +1,385 @@
+@layer components {
+  .reader-page {
+    container: report / inline-size;
+  }
+  .reader-path ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .reader-path ol,
+  .reader-path li,
+  .reader-tools,
+  .chapter-citations {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.7rem;
+  }
+  .reader-path a[aria-current] {
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .reader-path .symbol,
+  .read-full .symbol,
+  .mobile-toc .symbol,
+  .conclusions .symbol {
+    inline-size: 0.95em;
+    block-size: 0.95em;
+    vertical-align: -0.1em;
+  }
+  .reader-path a:is(:hover, :focus-visible) {
+    text-decoration: underline;
+  }
+  .issue-title {
+    font-size: clamp(1.625rem, 1.25rem + 1.7cqi, 2.375rem);
+    line-height: 1.3;
+    margin-block: 0.65rem;
+  }
+  .title-phrase {
+    display: inline-block;
+    max-inline-size: 100%;
+  }
+  .reader-tools {
+    justify-content: space-between;
+    padding-block: 0.25rem 1rem;
+    border-block-end: 1px solid var(--rule);
+  }
+  .reader-publication,
+  .reader-sync {
+    margin: 0;
+    row-gap: 0.15rem;
+    font-size: 0.875rem;
+  }
+  .reader-publication strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .reader-publication span {
+    min-inline-size: 0;
+  }
+  .versions summary,
+  .reader-digest summary,
+  .reader-references summary,
+  .chapter details > summary {
+    inline-size: fit-content;
+    font-weight: 500;
+    font-size: 0.9rem;
+    padding-block: 0.375rem;
+  }
+  .versions[open],
+  .reader-publication:has(.versions[open]) {
+    flex-basis: 100%;
+  }
+  .versions ol,
+  .conclusions,
+  .directory ol {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .versions li {
+    border-block-start: 1px solid var(--rule);
+    padding-block: 0.875rem;
+    color: var(--ink);
+  }
+  .versions p {
+    margin-block: 0.25rem 0;
+  }
+  .reader-overview,
+  .reading-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 1.75rem clamp(2rem, 5.5cqi, 4.5rem);
+  }
+  #overview,
+  #full {
+    margin-block-start: 1.8rem;
+  }
+  .text-column,
+  .reader-brief,
+  .reader-digest {
+    max-inline-size: 50rem;
+    container-type: inline-size;
+  }
+  .reader-brief h2,
+  .reader-digest h2,
+  .outlook h2,
+  .directory h2 {
+    font-size: 1.1875rem;
+    line-height: 1.55;
+  }
+  .reader-brief .opening {
+    font-size: clamp(1.0625rem, 0.975rem + 0.4cqi, 1.1875rem);
+    line-height: 1.85;
+  }
+  .reader-change {
+    margin-block: 0.875rem 0;
+    line-height: 1.8;
+  }
+  .reader-change strong {
+    margin-inline-end: 0.75rem;
+  }
+  .read-full {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    gap: 0.2rem;
+  }
+  .outlook {
+    container-type: inline-size;
+  }
+  .outlook h2 {
+    margin-block-end: 0.65rem;
+  }
+  .outlook table {
+    table-layout: fixed;
+    border-spacing: 0;
+  }
+  .outlook :is(th, td) {
+    min-inline-size: 0;
+    padding: 0.375rem 0;
+    position: static;
+    background: transparent;
+    vertical-align: middle;
+    border-block-end: 1px solid var(--rule);
+    text-align: end;
+  }
+  .outlook th:first-child {
+    inline-size: 25%;
+    text-align: start;
+  }
+  .outlook thead th,
+  .outlook td + td {
+    font-size: 0.875rem;
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .outlook td strong {
+    font-weight: 700;
+  }
+  .outlook tbody tr {
+    position: relative;
+  }
+  .outlook tbody a::after {
+    position: absolute;
+    content: '';
+    inset: 0;
+  }
+  .outlook tbody tr:is(:hover, :focus-within) :is(th, td) {
+    background: var(--wash);
+  }
+  .prior-report {
+    font-size: 0.9rem;
+    margin-block-start: 0.625rem;
+  }
+  .reader-digest details,
+  .conclusions {
+    margin-block-start: 0.625rem;
+  }
+  .conclusions li + li {
+    border-block-start: 1px solid var(--rule);
+  }
+  .conclusions a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 1rem;
+    gap: 0.4rem 1rem;
+    padding-block: 0.925rem;
+    line-height: 1.75;
+    color: var(--ink);
+    text-decoration: none;
+    text-wrap: pretty;
+  }
+  .conclusions a span {
+    grid-column: 1/-1;
+  }
+  .conclusions .symbol {
+    grid-area: 1/2;
+    color: var(--muted);
+    align-self: center;
+  }
+  .conclusions a:is(:hover, :focus-visible) strong {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  @container (min-width:37rem) {
+    .conclusions a {
+      grid-template-columns: 9em minmax(0, 1fr) 1rem;
+    }
+    .conclusions a span,
+    .conclusions .symbol {
+      grid-area: auto;
+    }
+  }
+  .directory ol {
+    scroll-target-group: auto;
+  }
+  .directory a {
+    display: block;
+    padding-block: 0.25rem;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 0.9375rem;
+    line-height: 1.55;
+  }
+  .directory a[aria-current='location'] {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .directory a:is(:hover, :focus-visible) {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  .directory {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+  }
+  .directory h2 {
+    margin-block-end: 0.65rem;
+  }
+  .desktop-toc {
+    display: none;
+  }
+  .directory .overview-link {
+    color: var(--accent);
+    font-size: 0.9rem;
+  }
+  .mobile-toc {
+    font-size: 0.9375rem;
+  }
+  .mobile-toc [data-state='open'] .symbol {
+    transform: rotate(180deg);
+  }
+  .chapter {
+    margin-block-start: 2rem;
+  }
+  .chapter:first-child {
+    margin-block-start: 0;
+  }
+  .chapter > h2 {
+    font-size: clamp(1.25rem, 1.1rem + 0.7cqi, 1.5rem);
+  }
+  .chapter-actions {
+    justify-content: space-between;
+    padding-block: 0.25rem;
+  }
+  .chapter-actions,
+  .chapter .return {
+    font-size: 0.9rem;
+  }
+  .chapter .return {
+    color: var(--muted);
+  }
+  .chapter .evidence {
+    margin-block: 0.5rem;
+  }
+  .chapter .evidence .field {
+    max-inline-size: 32rem;
+  }
+  .passage,
+  .reader-references {
+    margin-block: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+  .reader-references a {
+    position: relative;
+  }
+  .passage .meta {
+    margin-block: 0.2rem;
+  }
+  /* The heading gives the fragment target a visible focus indicator. */
+  .chapter:focus-visible,
+  .reader-overview:focus-visible,
+  .reading-layout:focus-visible {
+    outline: none;
+  }
+  .chapter:focus-visible > :is(h2, h3),
+  .reader-overview:focus-visible .reader-brief h2,
+  .reading-layout:focus-visible .chapter:first-child > h2 {
+    text-decoration: underline 3px solid var(--focus);
+    text-underline-offset: 0.25em;
+  }
+  @media (forced-colors: active) {
+    .chapter:focus-visible,
+    .reader-overview:focus-visible,
+    .reading-layout:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 0.25rem;
+    }
+  }
+  @container report (min-width:54rem) {
+    .reader-overview:has(> .outlook),
+    .reading-layout {
+      grid-template-columns: minmax(0, 1fr) minmax(17rem, 30%);
+    }
+    .outlook {
+      grid-area: 1/2/3/3;
+    }
+    .reading-layout .text-column {
+      grid-area: 1/1;
+    }
+    .directory {
+      display: block;
+      grid-area: 1/2;
+      position: sticky;
+      inset-block-start: 1rem;
+      max-block-size: calc(100dvh - 3rem);
+      overflow: auto;
+      scroll-padding: 0.5rem;
+      padding: 0.5rem;
+    }
+    .directory .overview-link {
+      margin-block-start: 0.75rem;
+    }
+    .desktop-toc {
+      display: block;
+    }
+    .mobile-toc {
+      display: none;
+    }
+  }
+  @container report (max-width:53.99rem) {
+    .reading-layout {
+      row-gap: 0.875rem;
+    }
+    .reader-tools {
+      gap: 0.25rem 1rem;
+    }
+  }
+  @container report (max-width:36rem) {
+    .reader-publication {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 0 0.8rem;
+    }
+    .reader-publication span,
+    .versions[open] {
+      grid-column: 1/-1;
+    }
+    .reader-sync time {
+      display: none;
+    }
+    .reader-page .reader-tools {
+      padding-block-end: 0.5rem;
+      align-items: flex-end;
+      gap: 0 0.75rem;
+    }
+    #overview,
+    #full {
+      margin-block-start: 1.25rem;
+    }
+  }
+  @container report (max-width:16rem) {
+    .reader-publication {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .outlook th:first-child {
+      inline-size: 32%;
+    }
+  }
+}

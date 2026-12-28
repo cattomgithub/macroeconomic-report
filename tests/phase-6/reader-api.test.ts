@@ -14,6 +14,7 @@ import type { calendar, eventPage, frontPage, operations } from '../../server/re
 import type { ReaderSeries } from '../../server/reader/markets.ts'
 import type { ReaderItem, ReaderReport } from '../../server/reader/reports.ts'
 import { replay } from '../../server/replay.ts'
+import { yieldComparison } from '../../web/comparison.ts'
 
 const now = '2026-12-28T12:00:00.000Z'
 const april = 'reports/monthly-2026-04'
@@ -67,6 +68,20 @@ function fixture(init?: (db: DatabaseSync) => void) {
   }
   return { app, get, file }
 }
+
+it('跨资产列表沿用首页走势，不向缺值或未授权指标附加历史数据', async () => {
+  const { get } = fixture()
+  type Quotes = Pick<ReturnType<typeof frontPage>, 'markets'>
+  const early = await get<Quotes>('data', '2026-03-29T12:00:00.000Z')
+  expect(early.markets.every((m) => m.value === null && !('spark' in m))).toBe(true)
+  const { markets } = await get<Quotes>('data')
+  expect(markets).toEqual((await get<Quotes>('home')).markets)
+  expect(markets.find((m) => m.id === 'us.ust.10y')?.spark?.at(-1)).toEqual({
+    period: '2026-04-13',
+    value: 4.3,
+  })
+  expect(markets.filter((m) => m.value === null).every((m) => !('spark' in m))).toBe(true)
+})
 
 it('首页区分无报告、迟发日报、附意见稿及最新研究，正文和观点沿用同一版引用', async () => {
   const { get, app } = fixture()
@@ -130,6 +145,29 @@ it('首页区分无报告、迟发日报、附意见稿及最新研究，正文�
     progress: null,
   })
   expect((await app.inject(base + 'reports/quarterly-2026-Q1?asOf=2026-04-30T00:59:59.999Z')).statusCode).toBe(404)
+})
+
+it('首页收益率只比较本版相同日期和口径的成对观测，保留零值', async () => {
+  const { get } = fixture()
+  const report = await get<ReaderReport>(april)
+  const facts = report.parts.find((p) => p.position === 1)!.evidence
+  const [first, ...rest] = facts
+  const pair = yieldComparison(facts.toReversed())
+  expect(pair?.dates).toEqual(['2026-04-10', '2026-04-13'])
+  expect(pair?.points).toHaveLength(3)
+  expect(yieldComparison([{ ...first, value: 0 }, ...rest])?.points[0].earlier).toBe(0)
+  for (const change of [
+    { period: '2026-04-09' },
+    { period: '2026-04-13' },
+    { value: null },
+    { source: '其他来源' },
+    { unit: '基点' },
+    { basis: '其他口径' },
+    { scope: '其他范围' },
+  ])
+    expect(yieldComparison([{ ...first, ...change }, ...rest])).toBeUndefined()
+  expect(yieldComparison(rest)).toBeUndefined()
+  expect(yieldComparison([first, ...facts])).toBeUndefined()
 })
 
 it('运行中发布新版与逾期点评，同一链接显示进展，切换版本不改变旧稿和历史时间序列', async () => {

@@ -7,6 +7,8 @@ import { acquire, beijingDay, heartbeat, preview, profileName, release, setPause
 import { dailyBackup } from './collection/residentBackup.ts'
 import { drain } from './collection/residentQueue.ts'
 import { residentStatus } from './collection/residentStatus.ts'
+import { residentTick } from './monitor/scheduler.ts'
+import { pollBulletins, subscriptions } from './monitor/incidents.ts'
 
 const print = (value: object) => console.log(JSON.stringify(value))
 const usage = 'npm run resident -- plan PROFILE | run DB PROFILE | status DB | check DB | pause|resume DB PROVIDER | ack-gap DB THROUGH_UTC'
@@ -36,12 +38,40 @@ export async function runCollector(db: DatabaseSync, file: string, profile: Prof
   const pulse = setInterval(() => {
     try { heartbeat(db, owner) } catch { lost = true }
   }, 20_000)
+  // Downloads have their own timeouts. Neither a slow file nor a bulletin
+  // fetch should postpone the 06:00 cutoff, or block the other collector.
+  const requests = new AbortController()
+  const inFlight = new Map<string, Promise<void>>()
+  const monitor = () => {
+    if (stopping() || profile === 'offline') return
+    try {
+      const result = residentTick(db, owner)
+      if (result.processed.flash || result.scheduled || result.published) emit({ event: 'monitor', ...result })
+    } catch {
+      db.prepare(`UPDATE monitor_state SET last_failure=? WHERE EXISTS (SELECT 1 FROM resident_state WHERE owner=?)`)
+        .run(new Date().toISOString(), owner)
+      emit({ event: 'monitor_failed' })
+      return
+    }
+    if (profile !== 'public') return
+    for (const provider of subscriptions) {
+      if (inFlight.has(provider)) continue
+      const task = pollBulletins(db, owner, provider, (url, init) => fetch(url, { ...init,
+        signal: init?.signal ? AbortSignal.any([init.signal, requests.signal]) : requests.signal }))
+        .then(result => { if (result) emit({ event: 'bulletin', ...result }) })
+        .catch(() => emit({ event: 'bulletin_failed', provider }))
+        .finally(() => { inFlight.delete(provider) })
+      inFlight.set(provider, task)
+    }
+  }
+  const timer = setInterval(monitor, 15_000)
   const wait = async (ms: number) => {
     try { await delay(ms, undefined, { signal: stop }) }
     catch (error) { if (!stop.aborted) throw error }
   }
   try {
     emit({ event: 'started', profile })
+    monitor()
     let verified = '', retryAfter = 0
     while (!stopping()) {
       const now = new Date()
@@ -58,6 +88,9 @@ export async function runCollector(db: DatabaseSync, file: string, profile: Prof
     if (lost) throw Error('collector_lease_lost')
     failed = false
   } finally {
+    clearInterval(timer)
+    requests.abort()
+    await Promise.all(inFlight.values())
     clearInterval(pulse)
     release(db, owner, failed)
     emit({ event: failed ? 'worker_failed' : 'stopped' })

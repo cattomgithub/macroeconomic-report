@@ -47,9 +47,25 @@ it('只传入预定操作和简单的提供方名，拒绝未核期次、控制�
   const run = command()
   expect(run(['status']).lines).toEqual(['server/resident.ts','status','ROOT/resident.sqlite'])
   expect(run(['audit']).lines).toEqual(['scripts/phase-3/overnight.ts','show'])
+  expect(run(['monitor']).lines).toEqual(['server/monitor.ts','status','ROOT/resident.sqlite'])
+  expect(run(['calendar']).lines).toEqual(['server/monitor.ts','calendar','ROOT/resident.sqlite'])
+  expect(run(['event','US-CPI','2026-12']).lines).toEqual(['server/monitor.ts','event','ROOT/resident.sqlite','US-CPI','2026-12'])
   expect(run(['pause','stat-jp']).lines).toEqual(['server/resident.ts','pause','ROOT/resident.sqlite','stat-jp'])
   for (const args of [['exec'], ['status','bad'],['resume','a b'],['pause','a;exit'],['resume','-e'],
+    ['event','US-CPI;pwd','2026-12'],['event','US-CPI','2026-12;exit'],['rules-import'],
     ['window','US-NFP','2027-01'],['window','US-CPI','2026-12','restored'],['window','OTHER','2026-12']]) {
     expect(run(args)).toEqual({ status: 1, lines: [] })
+  }
+})
+
+it('研究状态与定稿分开读取，研究进程独立起停，不允许远程任意参数', () => {
+  const run = command()
+  expect(run(['research']).lines).toEqual(['server/research.ts','audit','ROOT/resident.sqlite'])
+  expect(run(['report','daily-2026-12-28']).lines).toEqual(['server/research.ts','read','ROOT/resident.sqlite','daily-2026-12-28'])
+  expect(run(['research-agent']).lines).toEqual(['scripts/phase-5/agent.ts','status'])
+  expect(run(['research-stop']).lines).toEqual(['scripts/phase-5/agent.ts','stop'])
+  expect(run(['research-start']).lines).toEqual(['scripts/phase-5/agent.ts','start'])
+  for (const args of [['report','US-CPI;ls'],['research-start','--enable-models'],['report','../path'],['report','-a']]) {
+    expect(run(args).status).toBe(1)
   }
 })

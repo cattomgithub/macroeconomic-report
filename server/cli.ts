@@ -10,7 +10,10 @@ export function inspect(db: DatabaseSync) {
     'forecasts', 'reports', 'drafts', 'parts', 'citations', 'reviews', 'publications', 'jobs', 'job_attempts',
     'collection_runs', 'quality_issues', 'derived_values', 'forecast_receipts', 'release_evidence',
     'commercial_receipts', 'commercial_checks', 'commercial_check_days', 'commercial_leads', 'index_sessions',
-    'resident_state', 'resident_tasks', 'resident_pauses']
+    'resident_state', 'resident_tasks', 'resident_pauses', 'research_queue', 'calendar_versions',
+    'monitor_inputs', 'monitor_state', 'monitor_rules', 'calendar_checks', 'monitor_decisions',
+    'incident_evidence', 'event_flashes', 'bulletin_runs', 'bulletin_exclusions',
+    'research_packets', 'research_calls', 'research_results', 'replay_prior_reviews']
   return {
     dataset: dataset(db),
     journal: db.prepare('PRAGMA journal_mode').get()?.journal_mode,

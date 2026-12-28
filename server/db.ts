@@ -86,14 +86,14 @@ export function openWriter(path: string, kind: Dataset = 'live'): DatabaseSync {
 }
 
 // Recovery can copy a recognized older schema without applying any migrations.
-// The reporting schema did not change in 010. Keep the offline 009 copy readable
-// without migrating it or relaxing the checks for new operational connections.
+// 010–015 are additive. Preserve the offline 009 copy and pre-upgrade 010
+// reports without relaxing the schema checks on operational connections.
 export function openReader(path: string, mode: 'current' | 'snapshot' | 'report' = 'current'): DatabaseSync {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     db.exec('PRAGMA query_only = ON; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 1000')
     const count = appliedCount(db)
-    const compatible = mode === 'report' && count === 9 && migrations.length === 10
+    const compatible = mode === 'report' && [9, 10, 13, 14].includes(count) && migrations.length <= 15
     if (!count || (mode !== 'snapshot' && !compatible && count !== migrations.length)) throw new Error('migration_required')
     dataset(db)
     return db

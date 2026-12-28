@@ -40,6 +40,7 @@ function plan(period: string, stage: Stage) {
   const day = dates[period]?.[stage === 'first' ? 0 : 1]
   return day ? new Date(day + 'T08:50:00+09:00').toISOString() : null
 }
+export { plan as jpGdpPlan }
 
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error('check_manually')

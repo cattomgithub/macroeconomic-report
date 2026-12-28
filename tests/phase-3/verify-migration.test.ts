@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,12 +15,19 @@ async function files(version: 9 | 10 = 9) {
   const live = join(dir, 'live.sqlite')
   const source = join(dir, "private 'backup'.sqlite")
   const target = join(dir, 'restored.sqlite')
-  const db = openWriter(live)
+  const db = new DatabaseSync(live)
   try {
-    // Migration 010 only adds these three runtime tables and their indexes.
-    if (version === 9) db.exec(`DROP TABLE resident_state; DROP TABLE resident_tasks; DROP TABLE resident_pauses;
-      DELETE FROM schema_migrations WHERE name GLOB '010-*'`)
-    else db.exec("INSERT INTO resident_pauses VALUES ('test',10)")
+    // Build exactly the historical schema, including its original migrations.
+    const root = new URL('../../server/migrations/', import.meta.url)
+    db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE schema_migrations (
+      name TEXT PRIMARY KEY, digest TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT`)
+    for (const name of readdirSync(root).filter(s => s.endsWith('.sql')).sort().slice(0, version)) {
+      const sql = readFileSync(new URL(name, root), 'utf8')
+      db.exec(sql)
+      db.prepare('INSERT INTO schema_migrations(name,digest) VALUES(?,?)').run(name, createHash('sha256').update(sql).digest('hex'))
+    }
+    db.exec("INSERT INTO project VALUES(1,'live')")
+    if (version === 10) db.exec("INSERT INTO resident_pauses VALUES ('test',10)")
     db.exec(`INSERT INTO events VALUES ('private_series','2026-02');
       INSERT INTO jobs VALUES ('private_job','collect',3,10);
       INSERT INTO job_attempts VALUES ('private_job',1,'worker','private_token',10,200,50,'succeeded',NULL);
@@ -39,7 +47,7 @@ function change(target: string, sql: string) {
   try { db.exec(sql) } finally { db.close() }
 }
 
-it('完整对照 009 备份和恢复库，迁移 010 仅增加迁移与新表', async () => {
+it('完整对照 009 备份和恢复库，升级仅增加迁移与新表', async () => {
   const { source, target } = await files()
   const original = readFileSync(source)
   const restored = readFileSync(target)
@@ -53,9 +61,10 @@ it('完整对照 009 备份和恢复库，迁移 010 仅增加迁移与新表', 
   expect(readFileSync(target).equals(restored)).toBe(true)
   openWriter(target).close()
   const migrated = verifyMigration(source, target)
-  expect(migrated).toMatchObject({ sourceMigrations: 9, targetMigrations: 10,
-    addedTables: ['resident_pauses', 'resident_state', 'resident_tasks'] })
-  expect(migrated.tables).toContainEqual({ name: 'schema_migrations', source: 9, target: 10 })
+  expect(migrated).toMatchObject({ sourceMigrations: 9, targetMigrations: 15 })
+  expect(migrated.addedTables).toEqual(expect.arrayContaining(['resident_pauses', 'resident_state', 'resident_tasks',
+    'calendar_versions', 'research_queue', 'event_flashes']))
+  expect(migrated.tables).toContainEqual({ name: 'schema_migrations', source: 9, target: 15 })
 })
 
 it('只允许显式追加，运行库正在写入时只比较已提交行', async () => {
@@ -134,8 +143,28 @@ it('开发机保留的 009 库允许只读历史查阅，常驻接口说明需�
     const quality = await app.inject('/api/quality')
     expect(quality.statusCode).toBe(200)
     expect(quality.json().rows).toHaveLength(1)
+    expect((await app.inject('/api/calendar')).statusCode).toBe(503)
     const status = await app.inject('/api/collector')
     expect(status.json()).toEqual({ dataset: 'live', state: 'unavailable', healthy: false, alerts: ['migration_required'] })
   } finally { await app.close() }
   expect(() => openReader(target)).toThrow('migration_required')
+})
+
+it('010 原库只读仍可查看常驻状态，升级后新旧任务读同一版，29 张表原有数据保持不变', async () => {
+  const { source, target } = await files(10)
+  const { buildApi } = await import('../../server/api.ts')
+  const app = buildApi(target)
+  try {
+    expect((await app.inject('/api/collector')).json().state).toBe('not_started')
+    expect((await app.inject('/api/monitor')).statusCode).toBe(503)
+  } finally { await app.close() }
+  openWriter(target).close()
+  const diff = verifyMigration(source, target)
+  expect(diff.tables).toHaveLength(29)
+  expect(diff).toMatchObject({ ok: true, targetMigrations: 15, sourceMigrations: 10 })
+  const current = buildApi(target)
+  try {
+    expect((await current.inject('/api/calendar')).json().calendar).toEqual([])
+    expect((await current.inject('/api/collector')).json().state).toBe('not_started')
+  } finally { await current.close() }
 })

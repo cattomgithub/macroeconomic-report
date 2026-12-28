@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { Job } from '../jobs.ts'
 import { providerOf } from './feeds.ts'
+import { checkActive } from '../monitor/checks.ts'
 import { waitForEuBondSlot } from './euBonds.ts'
 import { blockedProviders, runSlot, runTasks, type PublicFeed } from './schedule.ts'
 import { beijingDay, clock, heartbeat, horizon, planDue, profiles, type Profile } from './residentPlan.ts'
@@ -72,7 +73,12 @@ export async function drain(db: DatabaseSync, owner: string, options: {
     const r = tasks.find(t => t.state === 'ready')
     if (!r) break
     const { feed, target, due } = r
-    const slot = runSlot(new Date(due), 'scheduled')
+    const suffix = r.key.match(/:calendar:\d+$/)?.[0] ?? ''
+    if (suffix && !checkActive(db, r.key)) {
+      db.prepare("UPDATE resident_tasks SET retired='superseded' WHERE job_key=?").run(r.key)
+      continue
+    }
+    const slot = runSlot(new Date(due), 'scheduled') + suffix
     if (r.key !== ['collect',feed,target,slot].join(':')) throw Error('invalid_scheduled_key')
     // The original slot determines idempotency. The *actual* Beijing day
     // determines today's 403/429 circuit, including after overnight downtime.

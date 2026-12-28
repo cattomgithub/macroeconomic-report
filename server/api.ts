@@ -1,7 +1,7 @@
 import Fastify from 'fastify'
 import { drizzle } from 'drizzle-orm/node-sqlite'
 import { and, eq, lte } from 'drizzle-orm'
-import { dataset, openReader } from './db.ts'
+import { dataset, needsMigration, openReader } from './db.ts'
 import { forecastsAt, instant, observationAt, observationsByScope, validPeriod } from './data/store.ts'
 import { indicators, releases } from './data/tables.ts'
 import { getJob } from './jobs.ts'
@@ -17,6 +17,9 @@ import { displayBasis } from './collection/releaseBasis.ts'
 import { previewAt } from './collection/previews.ts'
 import { windowStatus } from './collection/releaseWindow.ts'
 import { evidenceAt } from './collection/evidence.ts'
+import { agenda, monitorStatus, readEvent } from './monitor/reading.ts'
+import { listEditions } from './monitor/editions.ts'
+import { listFlashes } from './monitor/flashes.ts'
 
 type Period = { period: string }
 type Cutoff = { asOf?: string }
@@ -34,6 +37,7 @@ function cutoff(value?: string) {
 export function buildApi(path: string) {
   const db = openReader(path, 'report')
   const mode = dataset(db)
+  const monitor = !needsMigration(db)
   const orm = drizzle({ client: db })
   const app = Fastify({ logger: false })
   app.addHook('onClose', async () => db.close())
@@ -43,6 +47,21 @@ export function buildApi(path: string) {
   })
   app.setErrorHandler((_error, _request, reply) => reply.code(500).send({ error: 'read_failed' }))
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }))
+
+  for (const [route, read] of Object.entries({ calendar: agenda, editions: listEditions, flashes: listFlashes })) {
+    app.get<{ Querystring: Cutoff }>('/api/' + route, ({ query }, reply) => {
+      if (!monitor) return reply.code(503).send({ error: 'migration_required' })
+      const asOf = cutoff(query.asOf)
+      if (!asOf) return reply.code(400).send({ error: 'invalid_cutoff' })
+      db.exec('BEGIN')
+      try { return { dataset: mode, asOf, [route]: read(db, asOf) } } finally { db.exec('ROLLBACK') }
+    })
+  }
+  app.get('/api/monitor', (_req, reply) => {
+    if (!monitor) return reply.code(503).send({ error: 'migration_required' })
+    db.exec('BEGIN')
+    try { return monitorStatus(db) } finally { db.exec('ROLLBACK') }
+  })
 
   app.get<{ Querystring: Cutoff }>('/api/reports', ({ query }, reply) => {
     const asOf = cutoff(query.asOf)
@@ -177,9 +196,16 @@ export function buildApi(path: string) {
         }))
         const preview = previewAt(db, family, period, asOf)
         const evidence = evidenceAt(db, family, period, asOf)
-        if (!rows.length && !forecasts.length && !preview.receipts.length && !evidence.length) return reply.callNotFound()
-        return { dataset: mode, family, period, asOf, releases: rows, forecasts, ...preview, evidence,
-          verification: windowStatus(db, family, period, asOf) }
+        const progress = monitor ? readEvent(db, family, period, asOf) : undefined
+        if (!progress && !rows.length && !forecasts.length && !preview.receipts.length && !evidence.length) return reply.callNotFound()
+        const verification = windowStatus(db, family, period, asOf)
+        const plan = progress?.calendar
+        return { dataset: mode, family, period, asOf, releases: rows, forecasts, ...preview, evidence, ...progress,
+          verification: verification && plan && plan.origin === 'manual' ? {
+            ...verification, plannedAt: plan.plannedAt, timeSource: plan.source,
+            state: verification.state === 'original' ? 'original' : plan.status === 'cancelled' ? 'cancelled'
+              : plan.plannedAt && asOf < plan.plannedAt ? 'not_due' : 'no_original',
+          } : verification }
       } finally {
         db.exec('ROLLBACK')
       }

@@ -106,7 +106,7 @@ function checkPriorPeriods(row: Release, history: boolean) {
   }
 }
 
-function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[], history: boolean): Summary {
+function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[], history: boolean, added: number[]): Summary {
   if (!rows.length) return { status: 'pending', inserted: 0, unchanged: 0, issues: [{ period: target, code: 'no_data' }] }
   const expected = feed === 'china' ? ['cn.cpi.yoy','cn.ppi.yoy','cn.m1.yoy','cn.m2.yoy']
     : catalog.filter(i => feedFamilies[feed].includes(i.family) &&
@@ -132,7 +132,11 @@ function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[], h
       if (o.period !== row.period && !(feed === 'nfp' && o.indicatorId === 'us.payrolls.change' && o.before !== null)
         && feed !== 'claims') throw new Error('check_manually')
     }
-    if (appendEdition(db, row) !== null) inserted++
+    const id = appendEdition(db, row)
+    if (id !== null) {
+      added.push(id)
+      inserted++
+    }
     // A partial earlier edition fetched later must not retract fields from
     // the latest official edition. Account for all prior batches in the database.
     published.set(identity, row)
@@ -239,9 +243,17 @@ export async function collectBatch(db: DatabaseSync, feed: Feed, target: string,
     const rows = await read() // No network waits in SQLite transactions.
     return transaction(db, () => {
       verifyWorker?.()
-      const summary = ingest(db, feed, target, rows, slot.endsWith(':history'))
+      const added: number[] = []
+      const summary = ingest(db, feed, target, rows, slot.endsWith(':history'), added)
       complete(db, lease)
-      return log(summary)
+      log(summary)
+      // Commit the inbox in the same transaction. Manual probes, historical
+      // backfills, commercial data and a migrated archive cannot trigger news.
+      if (added.length && /^\d{4}-\d\d-\d\d:scheduled:\d{4}(:day|:calendar:\d+)?$/.test(slot)) {
+        const send = db.prepare('INSERT INTO monitor_inputs(release_id,job_key,attempt) VALUES(?,?,?)')
+        for (const id of added) send.run(id, key, lease.attempt)
+      }
+      return summary
     })
   } catch (e) {
     const message = e instanceof Error ? e.message : ''

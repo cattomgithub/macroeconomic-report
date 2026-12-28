@@ -155,7 +155,9 @@ function recordPlan(db: DatabaseSync, owner: string, previous?: Profile) {
 
 export function setPause(db: DatabaseSync, provider: string, paused: boolean) {
   if (dataset(db) !== 'live') throw Error('live_database_required')
-  if (!profiles.public.some(f => providerOf(f) === provider)) throw Error('invalid_provider')
+  if (!profiles.public.some(f => providerOf(f) === provider) && !['fed-bulletins', 'ofac'].includes(provider)) {
+    throw Error('invalid_provider')
+  }
   if (paused) db.prepare('INSERT OR IGNORE INTO resident_pauses VALUES(?,?)').run(provider, Date.now())
   else db.prepare('DELETE FROM resident_pauses WHERE provider=?').run(provider)
   return { provider, operatorPaused: paused }

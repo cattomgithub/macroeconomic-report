@@ -1,6 +1,42 @@
 # macroeconomic-report
 Macroeconomic Report
 
+## 第五阶段
+
+**[五类报告与双模型独立审阅](docs/phase-5/README.md)** 提供日报、周报、月报、季报和事件点评。研究进程固定可用资料，Gemini 撰稿，Codex 独立审阅。正式任务每篇每款模型上限 3 次，通过即停。第三次有效审阅后仍未通过的正文附保留意见展示，关键事实未核实时显著标明，不占正式版号。超时和来源冲突不会公开未审正文。[验收记录](docs/phase-5/verification.md)列出 cts4 上的真实模型回放、各类稿件结果和实际部署状态。
+
+```sh
+npm run test:phase5
+node scripts/phase-5/trial.ts .local/phase5.sqlite init
+npm run monitor -- editions .local/phase5.sqlite
+```
+
+以上命令不调用模型。初始化只接受新文件。真实调用、审计查询和服务管理见[操作说明](docs/phase-5/README.md)。
+
+## 第四阶段
+
+**[出刊调度与三级事件监测](docs/phase-4/README.md)** 已于 2026 年 12 月 28 日晚在家庭 Mac mini（`cts4`）启动。沿用原来的 28 项常驻采集、跨日复查及三次单独核验。已核实的重大事件自动发事实快讯并加入研究队列。定期报告按北京时间 06:00 截止，正文须经独立审阅才发布。第四阶段交付时只建立研究任务，排队或逾期期间不会出现未审稿。
+
+在开发机上查看 cts4 的监测状态、日历、出刊任务、快讯和具体事件。操作只读。原有 `cts4 -- check` 仍检查采集器，订阅与研究状态另查 `cts4 -- monitor`。
+
+```sh
+npm run --silent cts4 -- monitor
+npm run --silent cts4 -- calendar
+npm run --silent cts4 -- editions
+npm run --silent cts4 -- flashes
+npm run --silent cts4 -- event US-CPI 2026-12
+```
+
+参见 [S/A/B 规则和试行阈值](docs/phase-4/signals.md)、[美联储流动性措施](docs/phase-4/bulletins.md)、[美国财政部 OFAC 公告](docs/phase-4/sanctions.md)和[升级与验收记录](docs/phase-4/verification.md)。有排期的项目仍可能缺原文。日历本身不触发发稿。
+
+在开发机离线回放，不会占用账号额度。最后一条启动本机只读 API，可对比同一条美国 CPI 事件在[审阅已超时](http://127.0.0.1:3100/api/events/US-CPI/2026-03?asOf=2026-04-10T13:02:00Z)和[模拟定稿后](http://127.0.0.1:3100/api/events/US-CPI/2026-03)的记录。
+
+```sh
+npm run monitor -- demo
+npm run test:phase4
+npm start -- .local/phase4.sqlite
+```
+
 ## 第三阶段
 
 **[P4 常驻采集与运行保障](docs/phase-3/p4.md)** 已在家庭 Mac mini（SSH 别名 `cts4`）启动。常驻写入端为该机的 `~/Library/Application Support/macroeconomic-report/resident.sqlite`。开发机 `.local/observed.sqlite` 保留迁移时的数据，以下 P3、P2 历史查询仍可离线运行，两机不自动同步。

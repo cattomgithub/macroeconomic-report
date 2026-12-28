@@ -98,7 +98,7 @@ it('隔离模拟旧库备份、升级中断，部分 DDL 回滚，消除冲突�
   for (let i = 0; i < 2; i++) {
     const db = openWriter(file, 'replay')
     try {
-      expect(inspect(db).counts.schema_migrations).toBe(10)
+      expect(inspect(db).counts.schema_migrations).toBe(15)
       replay(db)
       expect(inspect(db).counts.publications).toBe(3)
     } finally {

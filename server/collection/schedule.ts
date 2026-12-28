@@ -192,7 +192,15 @@ export function blockedProviders(db: DatabaseSync, slot: string) {
       r.job_key = 'collect:' || r.feed || ':' || r.target || ':' || :day
       OR instr(r.job_key, 'collect:' || r.feed || ':' || r.target || ':' || :day || ':') = 1
       OR date(q.detected_at, '+8 hours') = :day)`).all({ day })
-  return new Set(blocked.map(row => providerOf(String(row.feed))))
+  const providers = new Set(blocked.map(row => providerOf(String(row.feed))))
+  const now = new Date().toISOString()
+  // The two Fed subscriptions share a host. A rejection on either applies
+  // to both. Older read-only snapshots predate the subscription journal.
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bulletin_runs'").get()
+    && db.prepare(`SELECT 1 FROM bulletin_runs WHERE provider='fed-bulletins'
+      AND error_code IN ('http_403','http_429') AND next_at>? AND started_at<=? LIMIT 1`)
+      .get(now, now)) providers.add('fed')
+  return providers
 }
 
 type RangeReader = (task: Task, request: typeof fetch, fallback: () => Promise<Release[]>) => Promise<Release[]>

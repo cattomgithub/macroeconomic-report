@@ -14,7 +14,7 @@
     "types": ["node"]
   },
   "include": [
-    "server/**/*.ts", "tests/**/*.ts", "scripts/phase-3/launchagent.ts",
+    "server/**/*.ts", "scripts/phase-5/**/*.ts", "tests/**/*.ts", "scripts/phase-3/launchagent.ts",
     "scripts/phase-3/verify-migration.ts", "scripts/phase-3/audit-agent.ts", "scripts/phase-3/overnight.ts",
     "scripts/phase-3/release-checks.ts"
   ]

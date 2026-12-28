@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { dataset, needsMigration } from '../db.ts'
+import { dataset } from '../db.ts'
 import { feedFamilies } from './feeds.ts'
 import { sessions } from './historySessions.ts'
 import { beijingDay, clock, preview, profiles, staleMs, type Profile } from './residentPlan.ts'
@@ -50,7 +50,7 @@ function sessionChecks(db: DatabaseSync, tasks: ReturnType<typeof queue>['tasks'
 
 export function residentStatus(db: DatabaseSync, now = new Date()) {
   const mode = dataset(db)
-  if (mode !== 'live' || needsMigration(db)) {
+  if (mode !== 'live' || !db.prepare("SELECT 1 FROM schema_migrations WHERE name='010-resident.sql'").get()) {
     return { dataset: mode, state: 'unavailable', healthy: false, alerts: [mode !== 'live' ? 'replay' : 'migration_required'] }
   }
   const row = clock(db)

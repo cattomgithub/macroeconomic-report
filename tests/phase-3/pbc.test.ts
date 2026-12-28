@@ -99,19 +99,21 @@ it('只跟随官方年目录和指定人民币表，历史公告和月表保留�
 })
 
 it('非归档月按新闻标题定位，拒绝外站、重复候选和未来月份，限流立即停止', async () => {
-  const article = '/goutongjiaoliu/113456/113469/2026111415432414320/index.html'
-  const link = '<a href="' + article + '">2026年10月金融统计数据报告</a>'
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime('2027-12-28T00:00:00Z')
+  onTestFinished(() => { vi.useRealTimers() })
+  const article = '/goutongjiaoliu/113456/113469/2027111415432414320/index.html'
+  const link = '<a href="' + article + '">2027年10月金融统计数据报告</a>'
   for (const body of [link.replace(article, 'https://example.org/'), link + link.replace('14320', '14321')]) {
-    await expect(fetchPbcLoans('2026-10', async () => reply(body))).rejects.toThrow('check_manually')
+    await expect(fetchPbcLoans('2027-10', async () => reply(body))).rejects.toThrow('check_manually')
   }
   const calls: string[] = []
-  await expect(fetchPbcLoans('2026-10', async url => {
+  await expect(fetchPbcLoans('2027-10', async url => {
     calls.push(String(url))
     return calls.length === 1 ? reply(link + link) : new Response('ignored', { status: 429 })
   })).rejects.toThrow('http_429')
   expect(calls).toEqual(['https://www.pbc.gov.cn/goutongjiaoliu/113456/113469/index.html', 'https://www.pbc.gov.cn' + article])
   await expect(fetchPbc('2099-12', async () => reply(''))).rejects.toThrow('not_due')
-  await expect(fetchPbc('2024-12', async () => reply(''))).rejects.toThrow('check_manually')
+  await expect(fetchPbc('2023-12', async () => reply(''))).rejects.toThrow('check_manually')
 })
 
 it('年末社融存量只能对应 12 月，年度稿与月末货币同比使用同一报告期', () => {

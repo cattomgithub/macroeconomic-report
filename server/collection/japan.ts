@@ -125,7 +125,8 @@ function wagePath(period: string, stage: 'p' | 'r') {
   const era = String(+period.slice(0, 4) - 2018).padStart(2, '0')
   const token = period.slice(2, 4) + period.slice(5)
   const dir = labor + 'r' + era + '/' + token + stage + '/'
-  return { page: dir + token + stage + '.html', sheet: 'xls/' + token + 't01' + stage + '.xlsx' }
+  return { page: dir + token + stage + '.html', sheet: 'xls/' + token + 't01' + stage + '.xlsx',
+    real: 'xls/' + token + 't06' + stage + '.xlsx' }
 }
 
 export async function fetchWages(period: string, request: typeof fetch = fetch): Promise<Release[]> {
@@ -139,14 +140,17 @@ export async function fetchWages(period: string, request: typeof fetch = fetch):
     const doc = await page(url.page, request)
     if (!doc) continue
     const initial = stage === 'p'
-    const label = monthLabel(period).replace('年', '(令和' + era + ')年')
+    const eraOnly = period < '2025-09'
+    const label = eraOnly ? '令和' + era + '年' + Number(period.slice(5)) + '月'
+      : monthLabel(period).replace('年', '(令和' + era + ')年')
     const titles = doc.querySelectorAll('h1')
     const title = '毎月勤労統計調査' + label + '分結果' + (initial ? '速報' : '確報')
     // Some preliminary issues include a separate seasonal bonus appendix.
     check(titles.length === 1 && [title, ...(initial ? [title + '等'] : [])].includes(clean(titles[0].textContent)))
-    const match = /^(\d{4})\(令和(\d+)\)年(\d{1,2})月(\d{1,2})日/.exec(clean(titles[0].nextElementSibling?.textContent))
-    check(match && +match[1] === 2018 + +match[2])
-    const date = issueDate(match[1], match[3], match[4])
+    const stamp = clean(titles[0].nextElementSibling?.textContent)
+    const match = /^(?:(\d{4})\(令和(\d+)\)|令和(\d+))年(\d{1,2})月(\d{1,2})日/.exec(stamp)
+    check(match && !!match[3] === eraOnly && (eraOnly || +match[1] === 2018 + +match[2]))
+    const date = issueDate(eraOnly ? String(2018 + +match[3]) : match[1], match[4], match[5])
     check(date.slice(0, 7) > period)
     if (initial) firstDate = date
     else if (firstDate) check(firstDate < date)
@@ -154,12 +158,20 @@ export async function fetchWages(period: string, request: typeof fetch = fetch):
     check(links.length === 1 && links[0].getAttribute('href') === url.sheet)
     const rows = await fetchSheet(new URL(url.sheet, url.page).href, 1, request)
     if (!rows) continue
-    const observations = wages(rows, period, initial)
+    const split = period < '2025-03'
+    if (split) {
+      const realLinks = Array.from(doc.querySelectorAll('a')).filter(a => clean(a.textContent) === '時系列第6表実質賃金指数')
+      check(realLinks.length === 1 && realLinks[0].getAttribute('href') === url.real)
+    }
+    const real = split ? await fetchSheet(new URL(url.real, url.page).href, 1, request) : undefined
+    if (real === null) continue
+    const observations = wages(rows, period, initial, real)
     if (!observations.length) continue
     if (!initial) for (const row of observations) {
       row.before = results[0]?.observations.find(o => o.indicatorId === row.indicatorId)?.value ?? null
     }
-    const locator = date + (initial ? ' 速報' : ' 确报') + '，时序表 1，5 人以上，现金工资总额'
+    const locator = date + (initial ? ' 速報' : ' 确报') + '，时序表 ' + (split ? '1 与 6' : '1') + '，5 人以上，现金工资总额' +
+      (period === '2024-01' && initial ? '，2024-04-02 更正前原稿' : '')
     results.push(release('JP-WAGES', initial ? 'initial' : 'full', url.page, locator, clock(), observations))
   }
   return results

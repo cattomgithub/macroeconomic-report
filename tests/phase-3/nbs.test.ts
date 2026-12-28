@@ -125,19 +125,19 @@ it('旧基建仅收明确排除电热气水的定日公告，绝不回填为新�
 
 it('非归档月份仅查一页目录并核对定日稿，重名冲突、外部链接和非正期均不可导入', async () => {
   const root = 'https://www.stats.gov.cn/sj/zxfb/'
-  const link = '<a href="./202512/t20251209_1234567.html" title="2025年11月份居民消费价格同比上涨0.6%">数据</a>'
+  const link = '<a href="./202312/t20231209_1234567.html" title="2023年11月份居民消费价格同比上涨0.6%">数据</a>'
   const calls: string[] = []
-  const rows = await fetchChinaCpi('2025-11', async (url, opts) => {
+  const rows = await fetchChinaCpi('2023-11', async (url, opts) => {
     expect(opts?.redirect).toBe('error')
     calls.push(String(url))
-    return response(url === root ? link + link : cpiHtml.replaceAll('2026', '2025'))
+    return response(url === root ? link + link : cpiHtml.replaceAll('2026', '2023'))
   })
-  expect(calls).toEqual([root, root + '202512/t20251209_1234567.html'])
-  expect(rows[0]).toMatchObject({ period: '2025-11', url: calls[1] })
+  expect(calls).toEqual([root, root + '202312/t20231209_1234567.html'])
+  expect(rows[0]).toMatchObject({ period: '2023-11', url: calls[1] })
   for (const bad of [link + link.replace('1234567', '9999999'), link.replace('./', 'https://example.org/')]) {
-    await expect(fetchChinaCpi('2025-11', async () => response(bad))).rejects.toThrow('check_manually')
+    await expect(fetchChinaCpi('2023-11', async () => response(bad))).rejects.toThrow('check_manually')
   }
-  expect(await fetchChinaCpi('2025-11', async () => response(''))).toEqual([])
+  expect(await fetchChinaCpi('2023-11', async () => response(''))).toEqual([])
   await expect(fetchNbs('CN-CPI', '2026-11', async () => response(cpiHtml), cpi.url + '?x')).rejects.toThrow()
 })
 

@@ -13,15 +13,47 @@
 
 2026 年 12 月 28 日北京时间顺序核对 4 月全部四份 PDF。上述两份保存为最小样本。[4 月 23 日周报](https://oui.doleta.gov/press/2026/042326.pdf)将 4 月 4 日续请人数修订为 1,809,000。另以官方 National 表单读取 2026 年现行季调列，4 月 4 日初请 218,000、续请 1,809,000。该入口的 `fetchCurrentClaims` 只返回核对对象，不写入首报或修订历史。周报解析逐一核验初请、续请的实际日期、增减、前值和修订差额，跳过四周均值及失业率。
 
+## P3 历史增补
+
+2026 年 12 月 28 日核对 [ETA 历次周报目录](https://oui.doleta.gov/unemploy/claims_arch.asp)，以初请统计周归档。[2024 年 1 月 11 日](https://oui.doleta.gov/press/2024/011124.pdf)至 [2026 年 12 月 23 日](https://oui.doleta.gov/press/2026/122326.pdf)共有 148 份周报。本轮读取 144 份，复用已有的 2026 年 4 月 4 份。加上停发期间的两组历史表，新增 158 个版本、604 条观测，覆盖 35 个补录月。首份周报还列出 2023 年 12 月的前周及续请，共 3 条，不计入 2024 年起的期数。
+
+| 全国季调人数 | 2024 年起首末周 | 有值周数 | 有定日周报首报 | 停发周补录 |
+| --- | --- | ---: | ---: | ---: |
+| 初请 | 2024-01-06 至 2026-12-19 | 155 | 148 | 7 |
+| 续请 | 2024-01-06 至 2026-12-12 | 154 | 147 | 7 |
+
+逐份验证美东解禁日、星期、季调段落、两种申请的周六、增减额与修订。比对定日稿与前后相邻统计周，共 294 个前周数值对得上。普通周报在正文中取明确的修订前值和修订后值，未修订时不编造修订前值。公告的原始解禁时间、实际下载与本机核验时间分开记录。
+
+常规候选为周四美东 08:30。以下 9 份经目录及原稿双重确认，均为周三同一时刻解禁。尚未核实的日期不根据假期自行移位。
+
+| 年 | 提前日期 |
+| --- | --- |
+| 2024 | [7 月 3 日](https://oui.doleta.gov/press/2024/070324.pdf)、[11 月 27 日](https://oui.doleta.gov/press/2024/112724.pdf) |
+| 2025 | [1 月 8 日](https://oui.doleta.gov/press/2025/010825.pdf)、[6 月 18 日](https://oui.doleta.gov/press/2025/061825.pdf)、[11 月 26 日](https://oui.doleta.gov/press/2025/112625.pdf)、[12 月 24 日](https://oui.doleta.gov/press/2025/122425.pdf)、[12 月 31 日](https://oui.doleta.gov/press/2025/123125.pdf) |
+| 2026 | [11 月 25 日](https://oui.doleta.gov/press/2026/112526.pdf)、[12 月 23 日](https://oui.doleta.gov/press/2026/122326.pdf) |
+
+### 2025 年停发周的选版
+
+[11 月 20 日恢复发布的周报](https://oui.doleta.gov/press/2025/112025.pdf)首页明确说明，10 月 2 日至 11 月 13 日的 7 份公告停发。停发对应的初请统计周为 9 月 27 日至 11 月 8 日，续请为 9 月 20 日至 11 月 1 日。两种历史补录都不计首报，不以计划日期回写可知时间。
+
+1. 优先使用该周报第 6 页的全国季调附表，标为 `historical.2025-11-20`。两个栏目按各自周六取值，千人乘以 1,000，并校验表内逐周变化。恢复当周首页只列变化量，前周数值取第 4 页季调表。最后一期初请 228,000 人、续请 1,946,000 人在第 4、6 页一致，仍选择第 6 页。
+2. [全国现行季调表](https://oui.doleta.gov/unemploy/claims.asp)按 National、2025 年、报告 r539cy 读取一次。仅提取上述停发周，标为 `current`，无原稿发布日期，保留作对照。14 个单元格中 8 个与定日附表不同，包括 6 个初请和 2 个续请。[2026 年 3 月 19 日周报](https://oui.doleta.gov/press/2026/031926.pdf)明确披露自 2021 年起年度季调重算，不能将现行数值当作 2025 年发布值。未逐格认定具体调整原因。
+
+用 `history-fill` 才会补取停发周两版，同一轮复用一次恢复周报和一次全国表。普通采集只查定日周报。未取得其中一版的期次会继续列为不完整，其他月份的 404 不会触发全国表替代。使用 `node server/collect.ts history-series .local/observed.sqlite us.claims.initial 2025-09 2025-11` 可以离线检查三个月的选版及首报标记。
+
 ## 限制与复测
 
-常规候选日为初请统计周末后第 5 天，美东 08:30 前不请求，仍以 PDF 自身的解禁日期和报告期作最终验证。节假日改期不猜测，404 留作缺口，遇 403 或 429 立即停止。未验证假日改期和其他历史模板。
+美东解禁前不请求，遇 403 或 429 立即停止。尚未验证其他年份的节假日改期和周报模板。
 
-[共用 PDF 入口](../../server/collection/pdfText.ts)沿用第一阶段的 Python 隔离进程，优先取本机已有的 Codex 运行环境，另可使用已安装 pdfplumber 的 python3。本机验证版本为 0.11.9。只经标准输入传入 PDF，限制 8 MiB、前 8 页、1 MiB 输出和 15 秒处理时间，不记录标准错误，缺组件返回 `pdf_unavailable`。周报仅读取首页。离线函数 `parseClaims` 可核验已确认来源的文本，不独立证明文本来源。
+[共用 PDF 入口](../../server/collection/pdfText.ts)沿用第一阶段的 Python 隔离进程，优先取本机已有的 Codex 运行环境，另可使用已安装 pdfplumber 的 python3。本机验证版本为 0.11.9。只经标准输入传入 PDF，限制 8 MiB、前 8 页、1 MiB 输出和 15 秒处理时间，不记录标准错误，缺组件返回 `pdf_unavailable`。普通周报仅读取首页，2025 年 11 月 20 日恢复发布稿取前 6 页。离线函数 `parseClaims` 可核验已确认来源的文本，不独立证明文本来源。
+
+大批量解析时曾出现本地 Python 子进程超时。对已下载的 PDF 离线重放后，144 份均完成核验，没有增加联网请求。诊断时确认过一次超时发生在读取标准输入阶段。现按 Node 已校验的实际长度读取，核对收到的字节数后再加载解析器。保持 15 秒上限。修改后用同一批文件连续重放 3 轮，432 次均在时限内完成，初请、续请及前周观测全部与已核批次相符。另把恢复周报的标准输入截短 1 字节，解析前即被拒绝。
+
+若正式任务中再出现解析超时或输入截断，该月会以 `check_manually` 失败，整月不写入，其他已成功的月保留。核实环境后重新执行同区间 `history-fill` 可补采，单次任务不会自动循环请求。
 
 第一条仅使用离线样本，第二条联网只读对比原版和现行值。
 
 ```sh
-node_modules/.bin/vitest run tests/phase-3/claims.test.ts --reporter=verbose
+node_modules/.bin/vitest run tests/phase-3/claims.test.ts tests/phase-3/claimsHistory.test.ts tests/phase-3/pdfText.test.ts --reporter=verbose
 node --input-type=module -e "import {fetchClaims,fetchCurrentClaims} from './server/collection/claims.ts'; console.log((await fetchClaims('2026-04')).length,(await fetchCurrentClaims('2026-04')).rows)"
 ```

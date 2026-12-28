@@ -1,14 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { instant, observationHistory, scopedFamily, validPeriod } from '../data/store.ts'
+import { instant, isOriginal, observationHistory, scopedFamily, validPeriod } from '../data/store.ts'
 import type { Indicator } from '../data/types.ts'
-import { catalog } from './catalog.ts'
+import { appliesInMonth, catalog } from './catalog.ts'
 import { localDate } from './csv.ts'
 import { coverage } from './coverage.ts'
 import { eurostatBreak } from './eurostat.ts'
 import { seriesBreaks, sourceConflict } from './conflicts.ts'
 import { hicpEvidence } from './euroHistory.ts'
 import { fedDates } from './fed.ts'
-import { claimsDates } from './claims.ts'
+import { claimsDates, isClaimsSuspended } from './claims.ts'
+import { loanEstimate } from './loanEstimates.ts'
+import { displayBasis, releaseBasis } from './releaseBasis.ts'
 import { sessions } from './historySessions.ts'
 import { shift } from './schedule.ts'
 import { localMetric } from './commercial/review.ts'
@@ -37,6 +39,24 @@ function range(indicator: Indicator, span: string[]) {
 }
 
 type Point = ReturnType<typeof observationHistory>[number]
+function originalForPeriod(fact: Point) {
+  const {observation, release} = fact
+  if (!isOriginal(release.vintage) || observation.before!==null) return false
+  const expected = observation.indicatorId === 'us.claims.continuing'
+    ? new Date(Date.parse(release.period)-7*dayMs).toISOString().slice(0,10) : release.period
+  return observation.period === expected
+}
+
+// A recovered first edition is not evidence that the project had it on
+// release day. Preserve both clocks, including a missing publication time.
+function availability(items: Point[]) {
+  const first = items.filter(originalForPeriod).sort((a,b)=>a.release.knownAt.localeCompare(b.release.knownAt))[0]?.release
+  return {
+    earliestKnownAt: items.reduce((at,f)=>f.release.knownAt < at ? f.release.knownAt : at,items[0].release.knownAt),
+    original: first ? {releaseId:first.id, releasedAt:first.releasedAt, firstSeenAt:first.firstSeenAt, knownAt:first.knownAt} : null,
+  }
+}
+
 function read(db: DatabaseSync, i: Indicator, span: string[], asOf: string) {
   const bounds = range(i,span)
   return bounds ? observationHistory(db,i.id,bounds[0],bounds[1],asOf) : []
@@ -82,7 +102,7 @@ function profile(db: DatabaseSync, i: Indicator, span: string[], asOf: string, f
       calendar = quarter ? 'quarterly' : 'monthly'
       const p = quarter ? month.slice(0,5)+'Q'+ +month.slice(5)/3 : month
       // Combined January/February reports are not two observations.
-      if ((i.validFrom && month < i.validFrom.slice(0,7)) ||
+      if (!appliesInMonth(i.id, month) || (quarter && i.validFrom && month < i.validFrom.slice(0,7)) ||
           (i.sourceId === 'eurostat' && month < '2026-01') ||
           (i.family === 'CN-HOUSING' && month < '2026-01') ||
           (i.family === 'CN-INFRA' && (month.endsWith('-01') || month >= '2026-01')) ||
@@ -107,18 +127,17 @@ function profile(db: DatabaseSync, i: Indicator, span: string[], asOf: string, f
   for (let n=0; n<selected.length; n++) {
     const f=selected[n], p=f.observation.period
     if (eurostatBreak(i.id,f.release.locator) ||
-      (n && f.observation.validFrom!==selected[n-1].observation.validFrom) ||
+      (n && (f.observation.validFrom!==selected[n-1].observation.validFrom ||
+        releaseBasis(f.release)!==releaseBasis(selected[n-1].release))) ||
       (boundary && p >= boundary && n && selected[n-1].observation.period < boundary)) changes.add(p)
   }
   const sourceConflicts = selected.filter(f=>sourceConflict(f,asOf)).map(f=>f.observation.period)
   const grouped = Map.groupBy(facts,f=>f.observation.period)
   const changed = [...grouped.values()].filter(group=>new Set(group.map(f=>f.release.id)).size>1)
-  const original = new Set(['initial','release','first','flash'])
-  const firstReleases = [...grouped.values()].filter(group=>group.some(f=>{
-    const reported = i.id==='us.claims.continuing'
-      ? new Date(Date.parse(f.release.period)-7*dayMs).toISOString().slice(0,10) : f.release.period
-    return original.has(f.release.vintage.split('.')[0]) && reported===f.observation.period && f.observation.before===null
-  })).length
+  const firstReleases = [...grouped.values()].filter(group=>group.some(originalForPeriod)).length
+  const estimatedPeriods = i.family==='CN-LOANS' ? missed.filter(p=>loanEstimate(i.id,p,asOf)) : []
+  const suspended = i.family==='US-CLAIMS' ? [...grouped].filter(([,group])=>
+    group.some(f=>isClaimsSuspended(f.release.period))).map(([period])=>period) : []
   return {
     id:i.id, family:i.family, name:i.name, frequency:i.frequency, unit:i.unit, sourceId:i.sourceId,
     periods:periods.size, first, last, scopes:scopeCount, editions:editions.size, multipleEditions:changed.length,
@@ -129,6 +148,8 @@ function profile(db: DatabaseSync, i: Indicator, span: string[], asOf: string, f
     calendar, expected:calendar==='observed_only' ? null : intended.size,
     covered:calendar==='observed_only' ? null : intended.size-missed.length,
     calendarConflicts:conflicts, unknownDays:unknown.length, excludedPeriods:excluded,
+    ...(i.family==='CN-LOANS' ? { estimatedPeriods } : {}),
+    ...(i.family==='US-CLAIMS' ? { suspendedBulletinPeriods:suspended } : {}),
     beforeFirst:first ? missed.filter(p=>p<first).length : null, afterLast:last ? missed.filter(p=>p>last).length : null,
     internalGaps:internal, uncovered:calendar==='observed_only' ? null : missed.length,
   }
@@ -156,17 +177,19 @@ export function historySeries(db: DatabaseSync, id: string, from: string, to: st
   if (!indicator || (!local && localMetric(id))) return null
   const facts = read(db,indicator,span,asOf)
   const grouped = Map.groupBy(facts,f=>f.observation.period)
+  const summary = profile(db,indicator,span,asOf,facts)
   return {
-    from,to,asOf,summary:profile(db,indicator,span,asOf,facts),
+    from,to,asOf,summary,
+    ...(summary.estimatedPeriods ? { estimates:summary.estimatedPeriods.map(p=>loanEstimate(id,p,asOf)!) } : {}),
     periods:[...grouped].map(([period,items])=>({
-      period,
+      period, availability:availability(items),
       ...(indicator.sourceId==='eurostat' && ['EA-HICP','EA-PRICES'].includes(indicator.family)
         ? {evidence:hicpEvidence(period,asOf)} : {}),
       versions:items.map(f=>({
         ...f.release, selected:f.selected, observationId:f.observation.id,
         scope:scopedFamily(indicator.family) ? f.observation.scope : null,
         value:f.observation.value, previous:f.observation.previous, before:f.observation.before,
-        definition:f.indicator.validFrom || null, unit:f.indicator.unit, basis:f.indicator.basis,
+        definition:f.indicator.validFrom || null, unit:f.indicator.unit, basis:displayBasis(f.indicator,f.release),
         adjustment:f.indicator.adjustment, annualized:f.indicator.annualized,
         sourceConflict:sourceConflict(f,asOf),
       })),

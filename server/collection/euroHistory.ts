@@ -62,6 +62,13 @@ const differences: Difference[] = [
 ]
 const currentAt = (id: string) => id === 'ea.hicp.yoy' ? '2026-12-28T09:17:14.119Z' : '2026-12-28T09:17:16.834Z'
 const firstAt = (id: string) => id === 'ea.hicp.yoy' ? '2026-12-28T09:19:58.434Z' : '2026-12-28T09:21:17.983Z'
+// EA and EA21 were read side by side, including all 44 annual rates and
+// 88 FLS / FIN cells per geography. See Eurostat HICP Manual table 11.4.28.
+const comparedAt = '2026-12-28T10:45:51.887Z'
+const comparisonUrl = (dataset: string) =>
+  'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + dataset +
+  '?lang=en&sinceTimePeriod=2026-01&untilTimePeriod=2026-11&geo=EA&geo=EA21&unit=RCH_A' +
+  '&coicop18=TOTAL&coicop18=TOT_X_NRG_FOOD&coicop18=NRG&coicop18=SERV'
 const vintages = ['flash','final'] as const
 const ratesUrl = (dataset: 'prc_hicp_fpd' | 'prc_hicp_minr', id: string) =>
   'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + dataset
@@ -74,7 +81,7 @@ const ratesUrl = (dataset: 'prc_hicp_fpd' | 'prc_hicp_minr', id: string) =>
 // edition. Fetching the same unresolved number again is not a correction.
 export function hicpConflict(indicatorId: string, period: string, asOf: string,
   actual?: {value: number, knownAt: string, vintage: string}): boolean {
-  if (instant(asOf) < checkedAt) return false
+  if (instant(asOf) < checkedAt || (!actual && asOf >= comparedAt)) return false
   return differences.some(([target,id,value,,revised]) => !revised && target === period && id === indicatorId &&
     (!actual || (actual.knownAt >= currentAt(id) && actual.knownAt <= asOf &&
       /^current(\.v\d+)?$/.test(actual.vintage) && actual.value === value)))
@@ -84,7 +91,7 @@ export function hicpEvidence(period: string, asOf: string) {
   if (!validPeriod(period) || period.length !== 7 || period.includes('Q')) throw new Error('invalid_month')
   const reviewed = archive.get(period)
   if (instant(asOf) < checkedAt || !reviewed) return null
-  return {
+  const original = {
     period, checkedAt, area: 'EA21', unit: 'RCH_A', classification: 'coicop18',
     documents: vintages.map(vintage => ({ vintage, ...article(reviewed[vintage][0]) })),
     firstTable: {
@@ -100,6 +107,27 @@ export function hicpEvidence(period: string, asOf: string) {
         id, current, receivedAt: currentAt(id), url: ratesUrl('prc_hicp_minr',id), final: reviewed.final[indicators.indexOf(id)+1],
         status: revised ? 'documented_revision' : 'unresolved_conflict', laterDocument: article(laterDate),
       })),
+    },
+  }
+  if (asOf < comparedAt) return original
+  return {
+    ...original, area:'EA', checkedAt:comparedAt,
+    firstTable: {
+      dataset:original.firstTable.dataset, conflicts:[], matched:8,
+      receivedAt:'2026-12-28T10:42:20.812Z', url:comparisonUrl('prc_hicp_fpd'),
+    },
+    currentTable: {
+      dataset:original.currentTable.dataset,
+      differences:original.currentTable.differences.filter(d=>d.status==='documented_revision').map(d=>({
+        ...d, receivedAt:'2026-12-28T10:42:17.233Z', url:comparisonUrl('prc_hicp_minr'),
+      })),
+    },
+    fixedComposition: {
+      area:original.area, status:'different_composition',
+      method:'https://ec.europa.eu/eurostat/documents/3859598/18594110/KS-GQ-24-003-EN-N.pdf#page=336',
+      firstTableDifferences:original.firstTable.conflicts,
+      currentTableDifferences:original.currentTable.differences.filter(d=>d.status==='unresolved_conflict')
+        .map(d=>({...d,status:'different_composition'})),
     },
   }
 }

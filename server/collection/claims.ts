@@ -32,12 +32,27 @@ function archive(day: string) {
   return 'https://oui.doleta.gov/press/' + day.slice(0, 4) + '/' + day.slice(5, 7) + day.slice(8) + day.slice(2, 4) + '.pdf'
 }
 
-// Normal Thursday candidates only. Require the release itself to prove each date.
+// ETA's archive lists these earlier releases. The PDF must independently
+// confirm the weekday, Eastern embargo and both weeks. No holiday guessing.
+const wednesdays = new Set([
+  '2024-07-03', '2024-11-27', '2025-01-08', '2025-06-18', '2025-11-26',
+  '2025-12-24', '2025-12-31', '2026-11-25', '2026-12-23',
+])
+function reportDate(period: string) {
+  const early = shift(period, 4)
+  return wednesdays.has(early) ? early : shift(period, 5)
+}
+
+// The 2025-11-20 bulletin confirms seven cancellations, not seven zeroes.
+// Keep those weeks in the coverage denominator but never request a missing PDF.
+const suspended = new Set(Array.from({ length: 7 }, (_, i) => shift('2025-09-27', i * 7)))
+export const isClaimsSuspended = (period: string) => suspended.has(period)
+
 export function claimsDates(month: string, now = new Date().toISOString()) {
   validateMonth(month)
   const dates: string[] = []
   for (let day = month + '-01'; day.startsWith(month); day = shift(day, 1)) {
-    if (new Date(day).getUTCDay() === 6 && embargo(shift(day, 5)) <= now) dates.push(day)
+    if (new Date(day).getUTCDay() === 6 && embargo(reportDate(day)) <= now) dates.push(day)
   }
   return dates
 }
@@ -53,7 +68,7 @@ function series(text: string, indicatorId: string, period: string): Observation[
   const value = count(report[1])
   let before: number | null = null, previous: number
   if (report[4] === 'revised') {
-    const matches = [...text.matchAll(/The previous week's level was revised (up|down) by ([\d,]+) from ([\d,]+) to ([\d,]+)\./g)]
+    const matches = [...text.matchAll(/The previous week's level was revised (up|down) (?:by )?([\d,]+) from ([\d,]+) to ([\d,]+)\./g)]
     if (matches.length !== 1 || report[5]) throw new Error('check_manually')
     const [, direction, amount, old, updated] = matches[0]
     before = count(old)
@@ -75,7 +90,7 @@ function pair(indicatorId: string, period: string, value: number, previous: numb
 }
 
 function release(period: string, observations: Observation[], seen: string): Release {
-  const day = shift(period, 5)
+  const day = reportDate(period)
   return {
     family, period, sourceId: 'dol', vintage: 'initial', url: archive(day), zone, timeBasis: 'embargo',
     plannedAt: null, releasedAt: embargo(day), firstSeenAt: seen, knownAt: seen, observations,
@@ -83,38 +98,116 @@ function release(period: string, observations: Observation[], seen: string): Rel
   }
 }
 
-export function parseClaims(period: string, raw: string, seen = new Date().toISOString()): Release {
-  if (!claimsDates(period.slice(0, 7), seen).includes(period)) throw new Error('check_manually')
-  const day = shift(period, 5)
-  const text = raw.replaceAll('’', "'").replace(/\s+/g, ' ')
-  const prefix = 'EMBARGOED UNTIL 8:30 A.M. (Eastern) Thursday, ' + printDay(day) + ', ' + day.slice(0, 4)
-    + ' UNEMPLOYMENT INSURANCE WEEKLY CLAIMS SEASONALLY ADJUSTED DATA In the week ending '
+const restartPeriod = '2025-11-15'
+const restartUrl = archive('2025-11-20')
+const shutdownNote = '2025-10-02 至 11-13 周报停发'
+type Bulletin = { weekly: Release, historical: Release[] }
+
+// The resumed report quotes no revision status. Read the previous values
+// directly from page 4, then check them against page 1 and page 6.
+function resumedSeries(text: string, block: string, id: string, period: string) {
+  const label = id === initial ? 'Initial Claims' : 'Insured Unemployment'
+  const heading = 'WEEK ENDING ' + printDay(period) + ' ' + printDay(shift(period, -7)) +
+    ' Change ' + printDay(shift(period, -14)) + ' Prior Year1 ' + label + ' (SA) '
+  const parts = text.split(heading)
+  const line = /^([\d,]+) ([\d,]+) ([+-])([\d,]+) /.exec(parts[1] ?? '')
+  const lead = /^([\d,]+), an? (increase|decrease) of ([\d,]+) from the previous week's level\./.exec(block)
+  if (parts.length !== 2 || !line || !lead || line[1] !== lead[1] || line[4] !== lead[3] ||
+    (line[3] === '+') !== (lead[2] === 'increase')) throw new Error('check_manually')
+  const value = count(line[1]), prior = count(line[2])
+  if (value - prior !== (line[3] === '+' ? 1 : -1) * count(line[4])) throw new Error('check_manually')
+  return pair(id, period, value, prior, null)
+}
+
+function supplementary(period: string, first: number, continued: number) {
+  return [
+    { indicatorId: initial, period, value: first, previous: null, before: null },
+    { indicatorId: continuing, period: shift(period, -7), value: continued, previous: null, before: null },
+  ]
+}
+
+function resumedHistory(text: string, weekly: Release): Release[] {
+  const parts = text.split('Seasonally Adjusted US Weekly UI Claims (in thousands) Change Change from from ' +
+    'Initial Prior 4-Week Insured Prior 4-Week Week Ending Claims Week Average Unemployment Week Average IUR ')
+  if (parts.length !== 2) throw new Error('check_manually')
+  const points = new Map<string, { first: number, continued: number }>()
+  // One preceding row checks the earliest continued-claims change.
+  for (const period of ['2025-09-13', '2025-09-20', ...suspended]) {
+    const match = parts[1].split(printDay(period) + ', 2025 ')
+    const row = /^(\d{3}) (-?\d+) [\d,]+\.\d{2} ([\d,]+) (-?\d+) [\d,]+\.\d{2} \d+\.\d /.exec(match[1] ?? '')
+    if (match.length !== 2 || !row) throw new Error('check_manually')
+    const first = count(row[1]) * 1000, continued = count(row[3]) * 1000
+    const previous = points.get(shift(period, -7))
+    if (previous && (first - previous.first !== +row[2] * 1000 ||
+      continued - previous.continued !== +row[4] * 1000)) throw new Error('check_manually')
+    points.set(period, { first, continued })
+  }
+  const last = points.get('2025-11-08')!
+  if (last.first !== weekly.observations[1].value || last.continued !== weekly.observations[2].value ||
+    points.get('2025-11-01')!.continued !== weekly.observations[3].value) throw new Error('check_manually')
+  return [...suspended].map(period => ({
+    ...weekly, period, vintage: 'historical.2025-11-20',
+    locator: 'ETA 复发周报第 6 页季调历史，千人换算为人。' + shutdownNote,
+    observations: supplementary(period, points.get(period)!.first, points.get(shift(period, -7))!.continued),
+  }))
+}
+
+function parseBulletin(period: string, raw: string, seen: string): Bulletin {
+  if (isClaimsSuspended(period) || !claimsDates(period.slice(0, 7), seen).includes(period)) throw new Error('check_manually')
+  const day = reportDate(period)
+  const text = raw.replaceAll('’', "'").replace(/\s+/g, ' ').replace(/(\(Eastern\) \w+, \w+ )0([1-9]),/, '$1$2,')
+  const weekday = wednesdays.has(day) ? 'Wednesday' : 'Thursday'
+  const stamp = 'EMBARGOED UNTIL 8:30 A.M. (Eastern) ' + weekday + ', ' + printDay(day) + ', ' + day.slice(0, 4) + ' '
+  const prefix = 'UNEMPLOYMENT INSURANCE WEEKLY CLAIMS SEASONALLY ADJUSTED DATA In the week ending '
     + printDay(period) + ', the advance figure for seasonally adjusted initial claims was '
   const parts = text.split(prefix)
-  if (parts.length !== 2) throw new Error('check_manually')
+  const intro = parts[0].split(stamp)
+  if (parts.length !== 2 || intro.length !== 2) throw new Error('check_manually')
   const prior = shift(period, -7)
   const blocks = parts[1].split('The advance number for seasonally adjusted insured unemployment during the week ending '
     + printDay(prior) + ' was ')
   if (blocks.length !== 2) throw new Error('check_manually')
-  return release(period, [...series(blocks[0], initial, period), ...series(blocks[1], continuing, prior)], seen)
+  if (period === restartPeriod) {
+    if (!intro[1].includes('there will be no publication of the Unemployment Insurance Claims news releases ' +
+      'that would have been published from October 2, 2025, through November 13, 2025.')) throw new Error('check_manually')
+    const weekly = release(period, [
+      ...resumedSeries(text, blocks[0], initial, period), ...resumedSeries(text, blocks[1], continuing, prior),
+    ], seen)
+    weekly.locator = 'ETA 复发周报第 1、4 页，初请、受保失业人数及前周比较值。' + shutdownNote
+    return { weekly, historical: resumedHistory(text, weekly) }
+  }
+  if (intro[1] && !/^(?:REVISION TO SEASONAL ADJUSTMENT FACTORS )?Note: .{1,900}seasonal (?:adjustment|factors).{0,900}\. $/i.test(intro[1])) {
+    throw new Error('check_manually')
+  }
+  return { weekly: release(period, [...series(blocks[0], initial, period), ...series(blocks[1], continuing, prior)], seen),
+    historical: [] }
 }
 
-export async function fetchClaims(month: string, request: typeof fetch = fetch): Promise<Release[]> {
-  const dates = claimsDates(month)
+export function parseClaims(period: string, raw: string, seen = new Date().toISOString()): Release {
+  return parseBulletin(period, raw, seen).weekly
+}
+
+async function fetchBulletin(period: string, request: typeof fetch) {
+  const text = await fetchPdfText(archive(reportDate(period)), period === restartPeriod ? 6 : 1, request)
+  return text === null ? null : parseBulletin(period, text, new Date().toISOString())
+}
+
+async function fetchWeeks(dates: string[], request: typeof fetch, restart: () => ReturnType<typeof fetchBulletin>) {
   if (!dates.length) throw new Error('not_due')
   const rows: Release[] = []
   for (const period of dates) {
-    const text = await fetchPdfText(archive(shift(period, 5)), 1, request)
-    if (text !== null) rows.push(parseClaims(period, text))
+    if (isClaimsSuspended(period)) continue
+    const report = await (period === restartPeriod ? restart() : fetchBulletin(period, request))
+    if (report) rows.push(report.weekly)
   }
   return rows
 }
 
-// This is the mutable National report. Return comparison rows, deliberately not Release records.
-export async function fetchCurrentClaims(month: string, request: typeof fetch = fetch) {
-  validateMonth(month)
-  const year = month.slice(0, 4)
-  if (month > localDate(zone, new Date().toISOString()).slice(0, 7)) throw new Error('not_due')
+export async function fetchClaims(month: string, request: typeof fetch = fetch): Promise<Release[]> {
+  return fetchWeeks(claimsDates(month), request, () => fetchBulletin(restartPeriod, request))
+}
+
+async function nationalReport(year: string, request: typeof fetch) {
   const url = 'https://oui.doleta.gov/unemploy/wkclaims/report.asp'
   const body = new URLSearchParams({ level: 'us', strtdate: year, enddate: year, filetype: 'html', submit: 'Submit' })
   const response = await request(url, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(15_000) })
@@ -132,8 +225,8 @@ export async function fetchCurrentClaims(month: string, request: typeof fetch = 
   const rows = []
   for (const row of table.querySelectorAll('tr')) {
     const day = row.querySelector('th')?.textContent.trim() ?? ''
-    if (!day.startsWith(month.slice(5) + '/') || !day.endsWith('/' + year)) continue
-    const period = month + '-' + day.slice(3, 5)
+    if (!day.endsWith('/' + year)) continue
+    const period = year + '-' + day.slice(0, 2) + '-' + day.slice(3, 5)
     if (!/^\d{2}\/\d{2}\/\d{4}$/.test(day) || new Date(period).getUTCDay() !== 6 ||
       new Date(period).toISOString().slice(0, 10) !== period || periods.has(period)) throw new Error('check_manually')
     periods.add(period)
@@ -147,6 +240,45 @@ export async function fetchCurrentClaims(month: string, request: typeof fetch = 
     if (first !== null || continued !== null) rows.push({ period, initial: first, continuing: continued })
   }
   return { url, seen, vintage: 'current', rows }
+}
+
+// The public comparison helper still exposes only the requested month.
+export async function fetchCurrentClaims(month: string, request: typeof fetch = fetch) {
+  validateMonth(month)
+  if (month > localDate(zone, new Date().toISOString()).slice(0, 7)) throw new Error('not_due')
+  const report = await nationalReport(month.slice(0, 4), request)
+  return { ...report, rows: report.rows.filter(row => row.period.startsWith(month)) }
+}
+
+// One mutable national report per history run, only for confirmed cancelled
+// releases. Missing ordinary PDFs and missing cells must stay missing.
+export function createClaimsHistoryReader() {
+  let report: ReturnType<typeof nationalReport> | undefined
+  let resumed: ReturnType<typeof fetchBulletin> | undefined
+  return async (month: string, request: typeof fetch = fetch): Promise<Release[]> => {
+    const dates = claimsDates(month)
+    const restart = () => resumed ??= fetchBulletin(restartPeriod, request)
+    const rows = await fetchWeeks(dates, request, restart)
+    const missing = dates.filter(isClaimsSuspended)
+    if (!missing.length || new Date().toISOString() < embargo(reportDate(restartPeriod))) return rows
+    const historical = (await restart())?.historical ?? []
+    rows.push(...historical.filter(r => missing.includes(r.period)))
+    report ??= nationalReport('2025', request)
+    const { url, seen, rows: values } = await report
+    const byWeek = new Map(values.map(row => [row.period, row]))
+    for (const period of missing) {
+      const prior = shift(period, -7)
+      const first = byWeek.get(period)?.initial, continued = byWeek.get(prior)?.continuing
+      if (first == null || continued == null) continue
+      rows.push({
+        family, period, sourceId: 'dol', vintage: 'current', url, zone, timeBasis: 'retrieval',
+        plannedAt: null, releasedAt: null, firstSeenAt: seen, knownAt: new Date().toISOString(),
+        locator: 'ETA National r539cy 2025，季调初请及前一周续请现行历史。' + shutdownNote + '，见 ' + restartUrl,
+        observations: supplementary(period, first, continued),
+      })
+    }
+    return rows.sort((a, b) => a.period.localeCompare(b.period))
+  }
 }
 
 export const claimsSample = [

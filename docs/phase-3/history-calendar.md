@@ -41,3 +41,19 @@
 - 同一窗口跨字典生效期或[中国价格指数 2026 年 1 月换基](nbs.md)返回 `basis_mismatch`。对 [Eurostat](eurostat.md) 分指标识别状态，定义差异 `d`、窗口中途的断点 `b` 同样阻断，允许自新段首期开始。已核实的未决 HICP 冲突自核实后返回 `source_conflict`，仅针对比对过的那个版本，后续更正需另核。
 
 离线复测用 `node_modules/.bin/vitest run tests/phase-3/historyCalendar.test.ts tests/phase-3/derived.test.ts tests/phase-3/jgb.test.ts tests/phase-3/rrp.test.ts`。日历和窗口测试使用合成数据，实际库的回填与版本验收另见本轮阶段记录。
+
+## 欧洲国债报价和交易日
+
+本次复核期从 2024 年开始，早于 2024 年及晚于 2026 年的日历返回 `unknown`。两类日历独立于 ECB 参考汇率，也不将报价日期当作对外发布时刻。
+
+| 观测来源 | 2024 年实有 / 应有 | 2025 年实有 / 应有 | 2026 年实有 / 应有 | 2026 年截止 |
+| --- | ---: | ---: | ---: | --- |
+| SWEA 德国 10 年 | 251 / 251 | 249 / 249 | 248 / 248 | 12 月 23 日 |
+| SWEA 法国 10 年 | 251 / 251 | 249 / 249 | 248 / 248 | 12 月 23 日 |
+| 意大利央行 BMK0200 | 251 / 254 | 252 / 253 | 234 / 234 | 11 月 30 日 |
+
+- 德法按 [SWEA 国际市场利率说明](https://www.riksbank.se/en-gb/statistics/interest-rates-and-exchange-rates/explanations--interest-rates-and-exchange-rates/international-market-rates/)使用瑞典银行营业日。对照[瑞典法定假日](https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-1989253-om-allmanna-helgdagar_sfs-1989-253/)和[中央银行对银行日的定义](https://www.riksbank.se/globalassets/media/nyheter--pressmeddelanden/pressmeddelanden/2020/bilagor/201117/general-terms-and-conditions-for-the-riksbanks-purchases-of-corporate-bonds-via-bid-procedure-2020_1.pdf#page=1)，另除仲夏节前夕、平安夜和除夕。德法每条序列分别核对所需报价。该日历仅说明 SWEA 的日期覆盖，不能代表德国或法国各交易场所的全部本地开休市安排。
+- 意大利按 MTS Italy 现金债券 [2024 年交易日历](https://www.mtsdata.com/content/trading_calendars/2024/mtsitaly.php)、[2025 年交易日历](https://static-prod.mtsmarkets.com/public/2024-10/MTS_Cash%20Markets-Calendar-for-Website_301024%20%281%29.pdf#page=2)及 [2026 年交易日历](https://static-prod.mtsmarkets.com/public/2025-12/MTS_Cash%20Markets-Calendar-for-Website_051225.pdf#page=2)检查。平安夜和除夕可结算但不开市。按月发布日表，排除尚未结束的本月。
+- 10:45:58.728 UTC 重读 [BMK0200](https://a2a.bancaditalia.it/infostat/dataservices/export/EN/CSV/ALL/CUBE/BANKITALIA/DIFF/BMK0200)，2024 年 3 月 4 日、8 月 15 日、12 月 23 日及 2025 年 8 月 15 日的六列均为空。未见 MTS 将这四天列为休市，故计为可核交易日缺报价。空白原因未确认，不用其他期限、其他来源或前值补齐。按原文件日期做利差交集，趋势和分位跨任一空日返回 `incomplete_window`。旧任务曾成功但日历复核不全时，历史计划会重新列出该月。
+
+Source: Sveriges Riksbank。意大利数据由本项目摘自 Banca d’Italia 统计数据库。

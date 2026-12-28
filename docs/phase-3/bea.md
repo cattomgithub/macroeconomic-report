@@ -14,6 +14,26 @@
 
 上述三项只覆盖部分增长贡献，不应相加为 GDP 总增速。三次估计后若有年度更新，原稿和归档仍按原发布日期保留，不追认后续现行序列为第三次估计。
 
+### P3 历史 GDP
+
+[历史发布核验](../../server/collection/beaGdpHistory.ts)覆盖 2024 年一季度至 2025 年三季度。2026 年 12 月 28 日另核实 20 份原稿及同日工作簿，增加 80 条观测。连同 2025 年四季度至 2026 年三季度，已有连续 11 个季度、32 个版本，四项指标逐版齐全。下表列实际 GDP 的季调环比折年率。每个百分数均链接当次原稿。
+
+| 统计季 | 首次估计 | 第二次估计 | 第三次估计 | 更新估计 |
+| --- | ---: | ---: | ---: | ---: |
+| 2024-Q1 | [1.6%](https://www.bea.gov/news/2024/gross-domestic-product-first-quarter-2024-advance-estimate) | [1.3%](https://www.bea.gov/news/2024/gross-domestic-product-first-quarter-2024-second-estimate-and-corporate-profits) | [1.4%](https://www.bea.gov/news/2024/gross-domestic-product-third-estimate-corporate-profits-revised-estimate-and-gdp-industry) | — |
+| 2024-Q2 | [2.8%](https://www.bea.gov/news/2024/gross-domestic-product-second-quarter-2024-advance-estimate) | [3.0%](https://www.bea.gov/news/2024/gross-domestic-product-second-estimate-corporate-profits-preliminary-estimate-second) | [3.0%](https://www.bea.gov/news/2024/gross-domestic-product-third-estimate-corporate-profits-revised-estimate-and-gdp-0) | — |
+| 2024-Q3 | [2.8%](https://www.bea.gov/news/2024/gross-domestic-product-third-quarter-2024-advance-estimate) | [2.8%](https://www.bea.gov/news/2024/gross-domestic-product-third-quarter-2024-second-estimate-and-corporate-profits) | [3.1%](https://www.bea.gov/news/2024/gross-domestic-product-third-estimate-corporate-profits-revised-estimate-and-gdp-1) | — |
+| 2024-Q4 | [2.3%](https://www.bea.gov/news/2025/gross-domestic-product-4th-quarter-and-year-2024-advance-estimate) | [2.3%](https://www.bea.gov/news/2025/gross-domestic-product-4th-quarter-and-year-2024-second-estimate) | [2.4%](https://www.bea.gov/news/2025/gross-domestic-product-4th-quarter-and-year-2024-third-estimate-gdp-industry-and) | — |
+| 2025-Q1 | [-0.3%](https://www.bea.gov/news/2025/gross-domestic-product-1st-quarter-2025-advance-estimate) | [-0.2%](https://www.bea.gov/news/2025/gross-domestic-product-second-estimate-corporate-profits-preliminary-estimate-1st-quarter) | [-0.5%](https://www.bea.gov/news/2025/gross-domestic-product-1st-quarter-2025-third-estimate-gdp-industry-and-corporate-profits) | — |
+| 2025-Q2 | [3.0%](https://www.bea.gov/news/2025/gross-domestic-product-2nd-quarter-2025-advance-estimate) | [3.3%](https://www.bea.gov/news/2025/gross-domestic-product-2nd-quarter-2025-second-estimate-and-corporate-profits-preliminary) | [3.8%](https://www.bea.gov/news/2025/gross-domestic-product-2nd-quarter-2025-third-estimate-gdp-industry-corporate-profits) | — |
+| 2025-Q3 | [4.3%](https://www.bea.gov/news/2025/gross-domestic-product-3rd-quarter-2025-initial-estimate-and-corporate-profits) | — | — | [4.4%](https://www.bea.gov/news/2026/gross-domestic-product-3rd-quarter-2025-updated-estimate-gdp-industry-and-corporate) |
+
+[BEA 关于第三季度发布的说明](https://apps.bea.gov/scb/issues/2026/01-january/0126-charting-economy.htm)确认，因联邦政府停摆，2025 年三季度原计划的初估和二估由 12 月 23 日的 Initial 取代，翌年 1 月 22 日发布 Updated。库内仅保存 `initial` 和 `updated` 两版，不把更新稿误记为第二或第三次估计。
+
+历史原稿按各自的规范地址、标题、定日及纽约解禁时间核实。部分 2024 年初次估计网页的第一张表只讲平均修订或发布日期，增长率取正文并与同次季表核对。复核稿的上版值来自同一稿的相邻版本列，采集整季时再核上版原稿。工作簿仅采用当次原稿所列文件，并在一次下载中核对 Contents 发布日期与 [Table 2 季表](../../server/collection/beaTables.ts)的年度、季度、单位、行号和名称。表 2 对应第 1、2、30、43 行，和 NIPA 1.1.2 的行号不同。
+
+另按已有 NIPA 归档命名查验，20 版中有 3 份可按该路径取得。[2024 年三季度二估](https://apps.bea.gov/HistData/Files/Releases/GDP_and_PI/2024/Q3/Second_November-27-2024/Section1all_xls.xlsx)、[2025 年一季度初估](https://apps.bea.gov/HistData/Files/Releases/GDP_and_PI/2025/Q1/Advance_April-30-2025/Section1all_xls.xlsx)、[2025 年三季度更新稿](https://apps.bea.gov/HistData/Files/Releases/GDP_and_PI/2025/Q3/Updated_January-22-2026/Section1all_xls.xlsx)的本季和上季四项数值与原稿工作簿全部一致。其余路径返回缺页，故历史采集仅需原稿和对应发布包。未纳入后续年度修订的其他历史版本。用 `node server/collect.ts history-series .local/observed.sqlite us.gdp.annualized 2024-01 2026-09` 可离线复核。
+
 ## 月度数据
 
 - [2026 年 3 月个人收入与支出](https://www.bea.gov/news/2026/personal-income-and-outlays-march-2026)于 4 月 30 日 08:30 EDT 解禁。PCE 物价指数环比 0.7%、同比 3.5%，剔除食品能源后分别为 0.3%、3.2%。环比按月变化，正文和表格须一致。上月环比均为 0.4%，稿内未列同比前值，留空。[BEA 口径说明](https://www.bea.gov/news/pio-release-additional-information)区分月度变化与金额的季调折年水平。
@@ -43,6 +63,6 @@
 第一条离线复测，第二条读取真实原稿及工作簿并输出发布数，不写库。
 
 ```sh
-node_modules/.bin/vitest run tests/phase-3/bea.test.ts --reporter=verbose
+node_modules/.bin/vitest run tests/phase-3/bea.test.ts tests/phase-3/beaGdpHistory.test.ts --reporter=verbose
 node --input-type=module -e "import {fetchUsGdp,fetchPce,fetchUsTrade} from './server/collection/bea.ts'; console.log((await fetchUsGdp('2026-Q1')).length,(await fetchPce('2026-03')).length,(await fetchUsTrade('2026-03')).length)"
 ```

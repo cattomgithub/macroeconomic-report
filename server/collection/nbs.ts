@@ -1,5 +1,6 @@
 import type { Release } from '../data/types.ts'
 import { htmlDocument } from './documents.ts'
+import { archivedDay, archivedNbs } from './nbsArchive.ts'
 import { articleDay, check, makeRelease, parseNbs, target, type NbsFamily } from './nbsParse.ts'
 export { parseNbs, type NbsFamily }
 
@@ -37,51 +38,8 @@ export const nbsSample: Release[] = [
     '2025-12-15T02:00:00.000Z', '2026-12-27T19:01:50.175Z', { 'cn.investment.infrastructure': -1.1 }),
 ]
 
-// 引自国家统计局网站 www.stats.gov.cn。These are dated article identifiers
-// from the NBS index, keyed by observation period. Never infer a URL from a
-// calendar date or assume consecutive article numbers. Jan/Feb activity is
-// combined and has no individual-month release in this series.
-const publications: Partial<Record<NbsFamily, Record<string, string>>> = {
-  'CN-PMI': {
-    '2024-12': '20241231_1958118', '2025-12': '20251231_1962218',
-    '2026-01': '20260131_1962416', '2026-02': '20260304_1962699', '2026-03': '20260331_1962889',
-    '2026-04': '20260430_1963473', '2026-05': '20260531_1963824', '2026-06': '20260630_1964032',
-    '2026-07': '20260731_1964253', '2026-08': '20260831_1965154', '2026-09': '20260930_1965449',
-    '2026-10': '20261031_1965718',
-  },
-  'CN-CPI': {
-    '2026-01': '20260211_1962588', '2026-02': '20260309_1962732', '2026-03': '20260410_1963264',
-    '2026-04': '20260511_1963659', '2026-05': '20260610_1963923', '2026-06': '20260709_1964084',
-    '2026-07': '20260809_1965008', '2026-08': '20260909_1965263', '2026-09': '20261014_1965477',
-    '2026-10': '20261109_1965795',
-  },
-  'CN-PPI': {
-    '2026-01': '20260211_1962587', '2026-02': '20260309_1962729', '2026-03': '20260410_1963263',
-    '2026-04': '20260511_1963658', '2026-05': '20260610_1963922', '2026-06': '20260709_1964083',
-    '2026-07': '20260809_1965007', '2026-08': '20260909_1965262', '2026-09': '20261014_1965476',
-    '2026-10': '20261109_1965794',
-  },
-  'CN-ACTIVITY': {
-    '2026-03': '20260416_1963330', '2026-04': '20260518_1963732', '2026-05': '20260616_1963954',
-    '2026-06': '20260715_1964121', '2026-07': '20260817_1965056', '2026-08': '20260915_1965307',
-    '2026-09': '20261019_1965618', '2026-10': '20261116_1965844',
-  },
-  'CN-INFRA': {
-    '2024-03': '20240416_1948569', '2024-04': '20240520_1950419', '2024-05': '20240617_1954714',
-    '2024-06': '20240715_1955598', '2024-07': '20240815_1955983', '2024-08': '20240914_1956483',
-    '2024-09': '20241018_1957041', '2024-10': '20241115_1957429', '2024-11': '20241216_1957763',
-    '2024-12': '20250117_1958329', '2025-02': '20250317_1959015', '2025-03': '20250416_1959318',
-    '2025-04': '20250519_1959860', '2025-05': '20250616_1960171', '2025-06': '20250715_1960412',
-    '2025-07': '20250815_1960788', '2025-08': '20250915_1961178', '2025-09': '20251020_1961610',
-    '2025-10': '20251114_1961854', '2025-12': '20260119_1962326',
-  },
-  'CN-GDP': { '2026-Q1': '20260417_1963336', '2026-Q2': '20260716_1964142' },
-}
-
 function archive(family: NbsFamily, period: string) {
-  const article = publications[family]?.[period]
-  if (article) return directory + article.slice(0, 6) + '/t' + article + '.html'
-  return nbsSample.find(r => r.family === family && r.period === period)?.url
+  return archivedNbs(family, period) ?? nbsSample.find(r => r.family === family && r.period === period)?.url
 }
 
 async function download(url: string, request: typeof fetch) {
@@ -133,7 +91,7 @@ export async function fetchNbs(family: NbsFamily, period: string, request: typeo
     source = discover(html, info.matches)
     if (!source) return []
   }
-  const day = articleDay(source)
+  const day = archivedDay(family, publication, source) ?? articleDay(source)
   check(day.startsWith(info.next) || (family === 'CN-PMI' && day.startsWith(publication)))
   if (day > today) throw Error('not_due')
   const raw = await download(source, request)
@@ -150,15 +108,13 @@ export const fetchChinaPpi = reader('CN-PPI')
 export const fetchChinaActivity = reader('CN-ACTIVITY')
 export const fetchChinaInfra = reader('CN-INFRA')
 
-const initialQ4 = directory + '202601/t20260120_1962349.html'
-
 // A table in a later quarterly release may contain a revised seasonal
 // adjustment. Establish a revision only after both editions are available.
 export function compareNbsGdp(initial: Release, later: Release): Release[] {
   check(initial.family === 'CN-GDP' && initial.family === later.family &&
     initial.sourceId === 'nbs' && later.sourceId === 'nbs' &&
-    initial.period === '2025-Q4' && later.period === initial.period &&
-    initial.url === initialQ4 && later.url === archive('CN-GDP','2026-Q3') &&
+    /^202[45]-Q[1-4]$/.test(initial.period) && later.period === initial.period &&
+    initial.url === archivedNbs('CN-GDP', initial.period) && later.url === archive('CN-GDP','2026-Q3') &&
     initial.vintage === 'initial' && later.vintage === 'historical.2026-Q3' &&
     initial.releasedAt && later.releasedAt && initial.releasedAt < later.releasedAt)
   const observations = ['cn.gdp.yoy','cn.gdp.qoq'].map(id => {
@@ -173,8 +129,8 @@ export function compareNbsGdp(initial: Release, later: Release): Release[] {
 }
 
 export async function fetchChinaGdp(period: string, request: typeof fetch = fetch) {
-  if (period !== '2025-Q4') return fetchNbs('CN-GDP',period,request)
-  const first = await fetchNbs('CN-GDP',period,request,initialQ4)
+  if (!/^202[45]-Q[1-4]$/.test(period)) return fetchNbs('CN-GDP',period,request)
+  const first = await fetchNbs('CN-GDP',period,request,archivedNbs('CN-GDP', period))
   if (beijing.format(new Date()) < '2026-10-20') return first
   const later = await fetchNbs('CN-GDP',period,request)
   return first.length && later.length ? compareNbsGdp(first[0],later[0]) : [...first, ...later]

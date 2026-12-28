@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { comparePbcStock, fetchPbc, fetchPbcLoans, parsePbcReport, parsePbcReprints,
-  parsePbcStock } from '../../server/collection/pbc.ts'
+  parsePbcStock, parsePbcStockReport, pbcLoanEvidence } from '../../server/collection/pbc.ts'
 import { isOriginal } from '../../server/data/store.ts'
 
 const seen = '2026-12-28T09:32:00.000Z'
@@ -149,4 +149,85 @@ it('补录一月单月贷款只走固定两份转载，禁止用单份结果或�
   const denied = vi.fn(async()=>new Response('',{status:403}))
   await expect(fetchPbcLoans('2025-01',denied)).rejects.toThrow('http_403')
   expect(denied).toHaveBeenCalledOnce()
+})
+
+it('2024 年原稿只取 M2，月度贷款排除同比多增、累计及旧口径 M1',async()=>{
+  const title = '2024年1月金融统计数据报告'
+  const url = reports + 'a46e2ace126b4c4391b512bf4bde01f9/index.html'
+  const html = '<title>' + title + '</title><meta name="ArticleTitle" content="' + title + '">' +
+    '<meta name="PubDate" content="2024-02-09"><h2>' + title + '</h2>2024-02-09 15:00:30<div id="zoom">' +
+    '<p>一、广义货币增长2%</p>' + jan.replace('增加1.99万亿元。','增加1.99万亿元，同比多增135亿元。')
+      .replace(/<p>注4：.+<\/p>/,'') + '</div>'
+  const records = parsePbcReport('2024-01',url,html,seen)
+  expect(records).toHaveLength(1)
+  expect(records[0].observations.map(o=>o.indicatorId)).toEqual(['cn.m2.yoy'])
+  expect(records[0].observations[0].value).toBe(2)
+  expect(()=>parsePbcReport('2024-01',url,html.replace('增长2%','增长3%'),seen)).toThrow('check_manually')
+  const [loan] = await fetchPbcLoans('2024-01', async source=>{
+    expect(source).toBe(url)
+    return new Response(html,{headers:{'Content-Type':'text/html'}})
+  })
+  expect(loan.observations.map(o=>o.value)).toEqual([19900,446,12100])
+  expect(parsePbcReport('2024-01',url,html.replace('1月份人民币贷款','全年人民币贷款'),seen,true)).toEqual([])
+  const stock = parsePbcStock('2024-10',tables.replace('2026/','2025/11/2025111416272086731.htm'),sheet(2024),seen)
+  expect(stock[0]).toMatchObject({vintage:'current',releasedAt:null,observations:[{value:410.22},{value:7.4}]})
+})
+
+it('全部贷款证据按实际读取时刻可见，保留原单位、小数位、负号和两份转载',()=>{
+  const cutoff = '2026-12-28T11:00:00.000Z'
+  const snapshots = Array.from({length:35},(_,i)=>new Date(Date.UTC(2024,i,1)).toISOString().slice(0,7))
+    .map(period=>pbcLoanEvidence(period,cutoff)!)
+  for(const item of snapshots) {
+    expect(item.coverage).toBe(item.period.endsWith('01')?'monthly':'cumulative_only')
+    expect(item.knownAt > seen).toBe(true)
+    expect(pbcLoanEvidence(item.period,new Date(Date.parse(item.knownAt)-1).toISOString())).toBeNull()
+    expect(pbcLoanEvidence(item.period,item.knownAt)).toEqual(item)
+    expect(Object.keys(item.amounts)).toHaveLength(3)
+  }
+  expect(snapshots[12]).toMatchObject({url:sh,reprintUrl:sz,releasedAt:null,coverage:'monthly',
+    amounts:{'cn.loans.households':{value:4935,unit:'亿元',decimals:0}}})
+  expect(snapshots[13].amounts['cn.loans.enterprise']).toEqual({value:4,unit:'万亿元',decimals:0})
+  expect(snapshots[13].amounts['cn.loans.rmb']).toEqual({value:6.14,unit:'万亿元',decimals:2})
+  expect(snapshots.slice(-2).map(item=>item.amounts['cn.loans.households'].value)).toEqual([-501,-1658])
+  expect(pbcLoanEvidence('2026-12',cutoff)).toBeNull()
+  expect(pbcLoanEvidence('2025-02','bad')).toBeNull()
+})
+
+it('独立社融存量稿按当月或年末核对，不能用增量、迁移日期或其他月份代替',()=>{
+  const title='2024年社会融资规模存量统计数据报告'
+  const url=reports+'a11eac6f438f498796e58609b5014d6c/index.html'
+  const body='<title>'+title+'</title><meta name="ArticleTitle" content="'+title+'">'+
+    '<meta name="PubDate" content="2025-01-14"><h2>'+title+'</h2>2025-01-14 15:00:01<div id="zoom">'+
+    '<p>初步统计，2024年末社会融资规模存量为401.2万亿元，同比增长7%。</p>'+
+    '<p>注1：社会融资规模存量是指一定时期末的资金余额。</p></div>'
+  const read=(html:string)=>parsePbcStockReport('2024-12',url,html,seen)
+  expect(read(body)).toMatchObject({family:'CN-AFRE',vintage:'release',period:'2024-12',
+    releasedAt:'2025-01-14T07:00:01.000Z',observations:[{value:401.2},{value:7}]})
+  for(const bad of [body.replaceAll('2025-01-14','2025-08-06'),body.replace('年末','年11月末'),
+    body.replace('存量为','增量为'),body.replace('万亿元','亿元'),body.replace('注1','注3')]){
+    expect(()=>read(bad)).toThrow('check_manually')
+  }
+  expect(()=>parsePbcStockReport('2024-12',fallUrl,body,seen)).toThrow()
+  expect(()=>parsePbcStockReport('2025-01',url,body,seen)).toThrow()
+})
+
+it('金融统计、存量独立原稿与年表分别核对，已知有原稿的月份不能因 404 消除差异',async()=>{
+  const title='2025年2月社会融资规模存量统计数据报告'
+  const url=reports+'2025080618505073824/index.html'
+  const stock='<title>'+title+'</title><meta name="ArticleTitle" content="'+title+'">'+
+    '<meta name="PubDate" content="2025-03-14"><h2>'+title+'</h2>2025-03-14 17:00:00<div id="zoom">'+
+    '<p>初步统计，2025年2月末社会融资规模存量为310.21万亿元，同比增长6.5%。</p>'+
+    '<p>注1：社会融资规模存量是指一定时期末的资金余额。</p></div>'
+  const read=(doc:string,table:string)=>fetchPbc('2025-02',async source=>{
+    const text=source===springUrl?spring:source===url?doc:source===stockUrl?table:''
+    return new Response(text,{status:text?200:404,headers:{'Content-Type':'text/html'}})
+  })
+  const rows=await read(stock,sheet())
+  expect(rows.map(r=>r.vintage)).toEqual(['release','release','current'])
+  expect(rows[2].locator).toContain('年表与原稿差异待核')
+  expect(rows[2].observations).toMatchObject([{value:310.2,before:310.21},{value:6.5,before:null}])
+  const same=await read(stock.replace('310.21','310.2'),sheet())
+  expect(same[2].locator).not.toContain('差异待核')
+  await expect(read('',sheet())).rejects.toThrow('check_manually')
+  await expect(read(stock,'')).rejects.toThrow('check_manually')
 })

@@ -23,7 +23,12 @@ export const jpGdpIndicators: Indicator[] = [
 const quarterNames = ['Jan.-Mar.', 'Apr.-Jun.', 'Jul.-Sep.', 'Oct.-Dec.']
 const quarters = ['1-3.', '4-6.', '7-9.', '10-12.']
 const clock = () => new Date().toISOString()
-type Stage = 'first' | 'second'
+type Stage = 'first' | 'second' | 'second.revised'
+
+// ESRI switched benchmarks between the two releases for the same quarter.
+export function jpGdpBenchmark(period: string, vintage: string) {
+  return period < '2025-Q3' || (period === '2025-Q3' && vintage.split('.')[0] === 'first') ? 2015 : 2020
+}
 
 // Dates in the ESRI quarterly release schedules. Only these carry a planned clock time.
 const dates: Record<string, [string, string]> = {
@@ -31,6 +36,7 @@ const dates: Record<string, [string, string]> = {
   '2026-Q3': ['2026-11-16','2026-12-08'], '2026-Q4': ['2027-02-15','2027-03-09'],
 }
 function plan(period: string, stage: Stage) {
+  if (stage === 'second.revised') return null
   const day = dates[period]?.[stage === 'first' ? 0 : 1]
   return day ? new Date(day + 'T08:50:00+09:00').toISOString() : null
 }
@@ -61,29 +67,37 @@ async function read(path: string, request: typeof fetch) {
 function locate(period: string, stage: Stage) {
   const year = period.slice(0, 4)
   const key = period.slice(2, 4) + period[6]
-  const dir = year + '/qe' + key + (stage === 'second' ? '_2/' : '/')
+  const dir = year + '/qe' + key + (stage === 'first' ? '/' : '_2/')
+  const suffix = stage === 'second.revised' ? 'r' : ''
   return {
     label: quarterNames[+period[6] - 1] + year,
-    menu: archive + dir + 'gdemenuea.html',
-    table: (name: string) => files + dir + 'tables/' + name + key + (stage === 'first' ? '1' : '2') + '.csv',
+    menu: archive + dir + 'gdemenuea' + suffix + '.html',
+    table: (name: string) => files + dir + 'tables/' + name + key + (stage === 'first' ? '1' : '2') + suffix + '.csv',
   }
 }
 
 const clean = (text: string) => text.replace(/\s+/g, ' ').trim()
+const monthNames = 'January February March April May June July August September October November December'.split(' ')
 
 function issueDate(doc: Document, period: string, stage: Stage) {
   const { label, menu } = locate(period, stage)
   const name = stage === 'first' ? 'First' : 'Second'
-  const title = 'Quarterly Estimates of GDP for ' + label + ' (The ' + name + ' preliminary Estimates)'
-  const links = [...doc.querySelectorAll('td a')].filter(e => clean(e.textContent) === title || e.getAttribute('href') === menu)
+  const revised = stage === 'second.revised' ? ' (Revised)' : ''
+  // The archive omits spaces before a few quarter labels and parentheses in 2024.
+  const title = ('Quarterly Estimates of GDP for ' + label + ' (The ' + name + ' preliminary Estimates' + revised + ')')
+    .replace(/\s/g, '')
+  const links = [...doc.querySelectorAll('td a')].filter(e => e.textContent.replace(/\s/g, '') === title || e.getAttribute('href') === menu)
   if (!links.length) return null
   const link = links[0]
-  check(links.length === 1 && clean(link.textContent) === title && link.getAttribute('href') === menu &&
-    clean(link.closest('td')!.textContent).endsWith('(Benchmark year=2020)'))
+  const note = period === '2025-Q3' && stage === 'second'
+    ? '*The Benchmark Year Revision of 2020 is introduced from this release.' : ''
+  const benchmark = '(Benchmark year=' + jpGdpBenchmark(period, stage) + ')' + note
+  check(links.length === 1 && link.textContent.replace(/\s/g, '') === title && link.getAttribute('href') === menu &&
+    link.closest('td')!.textContent.replace(/\s/g, '') === title + benchmark.replace(/\s/g, ''))
   const stamp = clean(link.closest('tr')?.cells[0]?.textContent ?? '')
-  const parts = /^([A-Z][a-z]{2}) (\d{1,2}), (20\d\d)$/.exec(stamp)
+  const parts = /^([A-Z][a-z]+) (\d{1,2}), (20\d\d)$/.exec(stamp)
   check(parts)
-  const month = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ').indexOf(parts[1]) + 1
+  const month = monthNames.findIndex(m => m === parts[1] || m.slice(0, 3) === parts[1]) + 1
   const day = parts[3] + '-' + String(month).padStart(2, '0') + '-' + parts[2].padStart(2, '0')
   check(Number.isFinite(Date.parse(day)) && new Date(day).toISOString().startsWith(day)
     && day.slice(0, 7) > period.slice(0, 5) + String(+period[6] * 3).padStart(2, '0'))
@@ -131,9 +145,15 @@ function figures(contributions: string[], rates: string[], amounts: string[]) {
   return { qoq, annualized, domestic, external, consumption: ratio(2), investment: ratio(6) }
 }
 
-export function parseJpGdpTables(period: string, contributionCsv: string, annualizedCsv: string, nominalCsv: string) {
+export function parseJpGdpTables(period: string, contributionCsv: string, annualizedCsv: string, nominalCsv: string,
+  stage: Stage = 'second') {
+  // The 2015-benchmark sheet prints (%) even for the contribution columns.
+  // ESRI explicitly labels this table as contributions in both languages.
+  const old = jpGdpBenchmark(period, stage) === 2015
   const c = data(period, contributionCsv,
-    'Real, Seasonally Adjusted Series (Contributions to Quarter-to-Quarter Percent Change in GDP)', '(%,%pt)')
+    'Real, Seasonally Adjusted Series (Contributions to Quarter-to-Quarter Percent Change in GDP)',
+    old ? '(%)' : period === '2025-Q3' ? '(%pt)' : '(%,%pt)')
+  if (old) check(c.rows[0][0] === '実質季節調整系列(寄与度)')
   const a = data(period, annualizedCsv, 'Real, Seasonally Adjusted Series (Quarter-to-Quarter Percent Change, Annualized)', '(%)')
   const n = data(period, nominalCsv, 'Nominal, Original Series', '(Billion Yen)')
   check(c.rows[2][22] === '国内需要' && c.rows[5][22] === 'DomesticDemand'
@@ -148,15 +168,17 @@ export function parseJpGdpTables(period: string, contributionCsv: string, annual
 
 type Values = ReturnType<typeof figures>
 function release(period: string, vintage: Stage, day: string, seen: string,
-  current: Values, previous: Values, first?: Values): Release {
+  current: Values, previous: Values, before?: Values): Release {
   const { menu, table } = locate(period, vintage)
   const names = ['kiyo-jk', 'nritu-jk', 'gaku-mg'].map(n => table(n).split('/').at(-1))
   return {
     family: 'JP-GDP', sourceId: 'esri', period, vintage, url: origin + menu, zone,
-    locator: day + '，2020 年基准，支出法 GDP，' + names.join('、') + '，当季占比按名义原系列计算',
+    locator: day + '，' + jpGdpBenchmark(period, vintage) + ' 年基准，支出法 GDP，' + names.join('、') + '，当季占比按名义原系列计算' +
+      (period === '2025-Q3' && vintage === 'second' ? '，由本版换基，初报不可直接比较' : '') +
+      (vintage === 'second.revised' ? '，二次速报修订' : ''),
     plannedAt: plan(period, vintage), releasedAt: null, firstSeenAt: seen, knownAt: seen, timeBasis: 'retrieval',
     observations: (Object.keys(current) as (keyof Values)[]).map(key => ({
-      indicatorId: 'jp.gdp.' + key, period, value: current[key], previous: previous[key], before: first?.[key] ?? null,
+      indicatorId: 'jp.gdp.' + key, period, value: current[key], previous: previous[key], before: before?.[key] ?? null,
     })),
   }
 }
@@ -188,23 +210,28 @@ export async function fetchJpGdp(period: string, request: typeof fetch = fetch):
     || (plan(period, 'first') ?? '') > clock()) throw Error('not_due')
   const doc = htmlDocument(await read(archive + year + '/toukei_' + year + '.html', request))
   check(doc.querySelector('h1')?.textContent.trim() === 'Quarterly Estimates of GDP - Release Archive - ' + year)
-  const issued = { first: issueDate(doc, period, 'first'), second: issueDate(doc, period, 'second') }
+  const issued = { first: issueDate(doc, period, 'first'), second: issueDate(doc, period, 'second'),
+    'second.revised': issueDate(doc, period, 'second.revised') }
   check(!issued.second || (issued.first && issued.first < issued.second))
+  check(!issued['second.revised'] || (issued.second && issued.second < issued['second.revised']))
   const rows: Release[] = []
-  let first: Values | undefined
-  for (const stage of ['first', 'second'] as const) {
+  let preceding: Values | undefined
+  for (const stage of ['first', 'second', 'second.revised'] as const) {
     const day = issued[stage]
-    if (!day || day > today || (plan(period, stage) ?? '') > clock()) continue
+    if (!day || day > today || (plan(period, stage) ?? '') > clock()) break
     const { menu, table, label } = locate(period, stage)
     const page = htmlDocument(await read(menu, request))
     const number = stage === 'first' ? '1st' : '2nd'
-    check(clean(page.querySelector('h1')?.textContent ?? '') === label + ' (The ' + number + ' preliminary)')
+    const revised = stage === 'second.revised' ? ' (Revised)' : ''
+    check(clean(page.querySelector('h1')?.textContent ?? '') === label + ' (The ' + number + ' preliminary' + revised + ')')
     const paths = ['kiyo-jk', 'nritu-jk', 'gaku-mg'].map(table)
     for (const path of paths) check(page.querySelectorAll('a[href="' + path + '"]').length === 1)
     const { current, previous } = parseJpGdpTables(period, await read(paths[0], request),
-      await read(paths[1], request), await read(paths[2], request))
-    rows.push(release(period, stage, day, clock(), current, previous, first))
-    first = current
+      await read(paths[1], request), await read(paths[2], request), stage)
+    const before = rows.length && jpGdpBenchmark(period, rows.at(-1)!.vintage) === jpGdpBenchmark(period, stage)
+      ? preceding : undefined
+    rows.push(release(period, stage, day, clock(), current, previous, before))
+    preceding = current
   }
   return rows
 }

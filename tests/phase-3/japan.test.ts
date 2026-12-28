@@ -125,6 +125,62 @@ it('工资拒绝企业规模、平减口径、初报标志或统计期错误', (
   expect(() => wages(wageSheet(false), '2026-09', false)).toThrow('check_manually')
 })
 
+function splitWages(first: boolean): [SheetData, SheetData] {
+  const months: SheetData = [
+    ['令和５年'], ['令和５年12月', null, 90, 1.5], [first ? '６年１月(速報)' : '６年１月', null, 94, first ? 2 : 1.5],
+  ]
+  const nominal: SheetData = [
+    ['時系列表第１表　賃金指数'], [], ['（事業所規模５人以上）'], [null, null, '調査産業計'],
+    ['年月', null, null, null, '一般労働者'], [null, null, null, '前年比'], [null, null, null, '％'],
+    ['現金給与総額'], ...months, ['きまって支給する給与'],
+  ]
+  const real: SheetData = [
+    ['時系列表第６表'], ['実質賃金指数'], [], ['（事業所規模５人以上）'], [null, null, '現金給与総額'],
+    ['年月'], [null, null, null, '前年比'], [null, null, null, '％'], ...structuredClone(months),
+    ['注：実質賃金は、名目賃金指数を消費者物価指数（持家の'], ['帰属家賃を除く総合）で除して算出している。'],
+  ]
+  real[9][3] = -1
+  real[10][3] = first ? -0.6 : -1.1
+  return [nominal, real]
+}
+
+it('早期工资按令和年月识别原稿，分开读时序表 1 与 6，保留上月与同月初报值', async () => {
+  const historical = (label: string): typeof fetch => async url => {
+    const first = String(url).endsWith('p.html')
+    const suffix = first ? 'p' : 'r'
+    return page('<h1>毎月勤労統計調査　令和6年1月分結果' + (first ? '速報' : '確報') + '</h1>' +
+      '<p>令和6年' + (first ? '3月7日' : '4月8日') + '</p>' +
+      '<a href="xls/2401t01' + suffix + '.xlsx">時系列第1表　賃金指数</a>' +
+      '<a href="xls/2401t06' + suffix + '.xlsx">時系列第6表　' + label + '</a>')
+  }
+  sheet.mockImplementation(async url => splitWages(url.endsWith('p.xlsx'))[url.includes('t06') ? 1 : 0])
+  const rows = await fetchWages('2024-01', historical('実質賃金指数'))
+  expect(sheet).toHaveBeenCalledTimes(4)
+  expect(rows.map(r => r.vintage)).toEqual(['initial', 'full'])
+  expect(rows[0].locator).toContain('2024-04-02 更正前原稿')
+  expect(rows[1].observations).toMatchObject([
+    { value: 1.5, previous: 1.5, before: 2 }, { value: -1.1, previous: -1, before: -0.6 },
+  ])
+  await expect(fetchWages('2024-01', historical('各国公表による主要国の実質賃金'))).rejects.toThrow('check_manually')
+})
+
+it('早期工资第 6 表需对齐报告月、初报状态、单位规模和平减口径，排除 30 人以上列', () => {
+  const [nominal, real] = splitWages(true)
+  const parse = (table: SheetData) => wages(nominal, '2024-01', true, table)
+  real[3] = []
+  real[4] = [null, null, '事業所規模５人以上', null, null, null, '事業所規模30人以上']
+  real[5] = ['年月', null, '現金給与総額']
+  real[10][7] = 10
+  expect(parse(real)[1].value).toBe(-0.6)
+  for (const [r, c, value] of [[4, 2, '事業所規模30人以上'], [5, 2, 'きまって支給する給与'], [7, 3, '円'],
+    [9, 0, '令和5年11月'], [10, 0, '6年1月'], [12, 0, '帰属家賃を含む総合)']] as const) {
+    const copy = structuredClone(real)
+    copy[r][c] = value
+    expect(() => parse(copy)).toThrow('check_manually')
+  }
+  expect(() => wages(nominal, '2024-01', true)).toThrow('check_manually')
+})
+
 it('拒绝未到月份、非官方链接、标识不一致及限流，不下载工作簿', async () => {
   const denied = vi.fn<typeof fetch>(async () => new Response('private', { status: 429 }))
   await expect(fetchWages('2027-01', denied)).rejects.toThrow('not_due')

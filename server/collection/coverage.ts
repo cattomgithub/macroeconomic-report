@@ -2,6 +2,7 @@ import { sources } from '../data/dictionary.ts'
 import type { Indicator } from '../data/types.ts'
 import { catalog } from './catalog.ts'
 import { definitions } from './derived.ts'
+import { displayBasis } from './releaseBasis.ts'
 import { details as windChecks } from './commercial/windCatalog.ts'
 
 export const economies = ['美国', '中国', '欧元区', '日本'] as const
@@ -53,7 +54,7 @@ function listed(line: number | null, id: string, candidate: Candidate,
   section?: ReturnType<typeof group>, label?: string) {
   const row = catalog.find(i => i.id === id)!
   const add = section ?? group(row.economy, row.dimension)
-  return add(line, id, label ?? row.name, row.frequency, row.unit, row.basis, candidate, row.level)
+  return add(line, id, label ?? row.name, row.frequency, row.unit, displayBasis(row), candidate, row.level)
 }
 
 function calculation(section: ReturnType<typeof group>, line: number | null, id: string, name: string,
@@ -76,7 +77,7 @@ const cpiNote = '定日原稿已核，直连受阻，支持导入已核文本'
 
 const usa: Row[] = [
   ...['us.gdp.annualized', 'us.gdp.pce', 'us.gdp.equipment', 'us.gdp.net_exports']
-    .map(id => listed(11, id, verified('BEA', '2025 年四季度至 2026 年三季度，三版原稿与同期 NIPA 季表核对', true), usGrowth)),
+    .map(id => listed(11, id, verified('BEA', '2024 年一季度起共 11 季、32 版，2025 年三季度为初估与更新两版', true), usGrowth)),
   ...[['manufacturing', '制造业'], ['services', '服务业']].flatMap(([sector, name]) => [
     usGrowth(12, 'us.ism.' + sector, 'ISM ' + name + ' PMI', '月', '点', '扩散指数，50 为分界', ism),
     usGrowth(12, 'us.ism.' + sector + '.orders', 'ISM ' + name + '新订单', '月', '点', '新订单扩散指数', ism, 'B'),
@@ -98,7 +99,7 @@ const usa: Row[] = [
   sample(20, 'us.participation', nfpNote),
   sample(20, 'us.hourly_earnings', nfpNote),
   ...['us.claims.initial', 'us.claims.continuing']
-    .map(id => listed(21, id, verified('美国劳工部 ETA', '两种周末日期分别入库，保留前周修订', true), usLabor)),
+    .map(id => listed(21, id, verified('美国劳工部 ETA', '统计周分别入库，保留前周修订。停发七周优先采用复发周报附表，现行表作对照', true), usLabor)),
   usLabor(22, 'us.jolts.openings', 'JOLTS 职位空缺', '月', '千人', '季调，月末空缺数', bls),
   listed(22, 'us.retail.control', verified('美国普查局', '项目按 MARTS 同版季调分项交叉加总后计算环比', true), usLabor),
   ...['us.ffr.lower', 'us.ffr.upper'].map(id =>
@@ -146,27 +147,27 @@ const china: Row[] = [
   listed(41, 'cn.retail.yoy', verified('国家统计局', '当月名义增速，与累计增速分开', true), cnLabor),
   listed(null, 'cn.unemployment', verified('国家统计局', '全国当月调查失业率，区别于城市分组', true), cnLabor),
   ...['cn.investment.total', 'cn.investment.manufacturing', 'cn.investment.real_estate', 'cn.investment.infrastructure_broad']
-    .map(id => listed(38, id, verified('国家统计局', '2026 年 11 月累计数据，基建含电热气水', true), cnGrowth)),
-  listed(38, 'cn.investment.infrastructure', verified('国家统计局', '19 期明确剔除电热气水，不与宽口径合并', true), cnGrowth),
+    .map(id => listed(38, id, verified('国家统计局', '年内累计同比，含电热气水的基建仅核 2026 年起', true), cnGrowth)),
+  listed(38, 'cn.investment.infrastructure', verified('国家统计局', '22 期明确剔除电热气水，不与宽口径合并', true), cnGrowth),
   ...['cn.housing.area', 'cn.housing.sales']
     .map(id => listed(39, id, verified('国家统计局', '分别保留面积与金额，均为年初累计', true), cnFiscal)),
   ...['cn.housing.new', 'cn.housing.used'].map(id =>
     listed(39, id, verified('国家统计局', '70 个城市独立存放，上月为 100，未计算全国均值', true), cnFiscal)),
   ...['cn.cpi.yoy', 'cn.core_cpi.yoy', 'cn.ppi.yoy']
-    .map(id => listed(40, id, verified('国家统计局', '正文与同月价格表逐项核对', true), cnPrices)),
+    .map(id => listed(40, id, verified('国家统计局', '2024 年起 35 期，2026 年 1 月换基前后分段', true), cnPrices)),
   calculation(cnPrices, 40, 'cn.ppi_cpi', 'PPI 与 CPI 剪刀差', '月',
     verified('国家统计局同月价格指数', '3 月原稿复算为 −0.5 个百分点')),
-  listed(44, 'cn.afre.ytd', verified('中国人民银行', '2025 年全年和 2026 年前三个季末累计，独立于单月增量', true)),
+  listed(44, 'cn.afre.ytd', verified('中国人民银行', '自 2024 年起共 11 个季末累计，独立于单月增量', true)),
   ...['cn.afre.stock', 'cn.afre.stock.yoy', 'cn.afre.monthly', 'cn.afre.government']
-    .map(id => listed(44, id, verified('中国人民银行', '金融统计稿、年度存量表及增量表。三期存量差异另列', true), cnFiscal)),
+    .map(id => listed(44, id, verified('中国人民银行', '金融统计稿、年度存量表及增量表。10 期存量差异另列', true), cnFiscal)),
   cnFiscal(44, 'cn.afre.private', '私人部门融资', '月', '亿元', '按融资主体归类',
     missing('扣除政府债仍含其他公共部门，需确定主体分类源')),
   ...['cn.loans.rmb', 'cn.loans.households', 'cn.loans.enterprise']
-    .map(id => listed(45, id, verified('中国人民银行', '2025 年 1 月转载交叉核验、2026 年 1 月原稿。仅采明示单月新增', true), cnFiscal)),
+    .map(id => listed(45, id, verified('中国人民银行', '2024–2026 年各 1 月明示值，2025 年核对两份转载。其余月份累计差分估算单列', true), cnFiscal)),
   ...['cn.loans.rmb.stock', 'cn.loans.households.stock', 'cn.loans.enterprise.stock']
-    .map(id => listed(45, id, verified('中国人民银行', '信贷表的 23 个月末余额，不用于替代单月新增', true), cnFiscal)),
+    .map(id => listed(45, id, verified('中国人民银行', '信贷表的 35 个月末余额，不用于替代单月新增', true), cnFiscal)),
   ...['cn.m1.yoy', 'cn.m2.yoy']
-    .map(id => listed(42, id, verified('中国人民银行', '2025 年 1 月起共 23 期。首月为两份政府转载一致，M1 限新口径', true), cnMoney)),
+    .map(id => listed(42, id, verified('中国人民银行', 'M1 按新口径自 2025 年起 23 期，M2 自 2024 年起 35 期。2025 年 1 月核对政府转载', true), cnMoney)),
   calculation(cnMoney, 42, 'cn.m1_m2', 'M1 与 M2 剪刀差', '月',
     verified('中国人民银行同月货币数据', '3 月原稿复算为 −3.4 个百分点')),
   ...['cn.lpr.1y','cn.lpr.5y'].map(id =>
@@ -208,9 +209,9 @@ const europe: Row[] = [
     missing('需明确国家范围、统一调查和加权方式')),
   eaGrowth(58, 'de.ifo', '德国 Ifo 商业景气', '月', '点', '总体商业景气指数，跟踪基期', licensed('ifo')),
   eaGrowth(58, 'de.zew', '德国 ZEW 经济景气', '月', '点', '经济预期调查差额', licensed('ZEW')),
-  listed(59, 'ea.hicp.yoy', verified('Eurostat', '2026 年 1–11 月快报、首次月报及当前值，7 月当前值有未决冲突', true)),
+  listed(59, 'ea.hicp.yoy', verified('Eurostat', 'EA 快报与正式稿逐月核对，另存固定 EA21 旧版', true)),
   ...['ea.core_hicp.yoy', 'ea.hicp.energy', 'ea.hicp.services']
-    .map(id => listed(59, id, verified('Eurostat', '2026 年 1–11 月保留三版，5、6 月部分现值有未决冲突', true), eaPrices)),
+    .map(id => listed(59, id, verified('Eurostat', 'EA 快报、首次月报及现值，另存固定 EA21 旧版', true), eaPrices)),
   listed(60, 'ea.wages', verified('ECB INW', '含、剔除一次性支付分别核对，区别于前瞻工资跟踪值', true), eaLabor),
   ...['ea.unemployment', 'ea.retail', 'ea.confidence']
     .map(id => listed(61, id, verified('Eurostat', '校验 EA21、季调方式与单位', true), eaLabor)),
@@ -220,8 +221,8 @@ const europe: Row[] = [
     verified('ECB 两项政策利率', '同版同生效日复算，未预设固定差值'), 'B'),
   eaGrowth(56, 'ea.projection.gdp', '欧央行增长预测', '季', '%', '实际 GDP 年增长率，按预测年度留版', 'ECB'),
   ...['de.bond.10y', 'fr.bond.10y'].map(id =>
-    listed(63, id, verified('Sveriges Riksbank', 'SWEA 第 100 组，同日名义利率，未提供精确估值时刻', true), eaFiscal)),
-  listed(63, 'it.bond.10y', verified('Banca d’Italia', 'BMK0200 每月发布上月交易日数据，无法核实精确估值时刻', true), eaFiscal),
+    listed(63, id, verified('Sveriges Riksbank', 'SWEA 第 100 组，按瑞典银行营业日逐国核对，未提供精确估值时刻', true), eaFiscal)),
+  listed(63, 'it.bond.10y', verified('Banca d’Italia', 'BMK0200 按 MTS Italy 交易日核对，4 日缺报价，未提供精确估值时刻', true), eaFiscal),
   calculation(eaFiscal, 63, 'it.de.10y', '意德 10 年利差', '日',
     verified('Banca d’Italia、Sveriges Riksbank，项目计算', '同一交易日，取双方较晚可知时刻，仅供历史对照')),
   calculation(eaFiscal, 63, 'fr.de.10y', '法德 10 年利差', '日',
@@ -246,7 +247,7 @@ const boj = '日本银行'
 const esri = '日本内阁府 ESRI'
 const japan: Row[] = [
   ...['qoq', 'annualized', 'domestic', 'external', 'consumption', 'investment'].map(field =>
-    listed(74, 'jp.gdp.' + field, verified(esri, '逐版核验一次、二次速报。实际贡献和现价原序列占比分列', true), jpGrowth)),
+    listed(74, 'jp.gdp.' + field, verified(esri, '11 季 23 版，2025 年三季度二报起按 2020 年基准，跨基准停算', true), jpGrowth)),
   jpGrowth(76, 'jp.tankan.manufacturing', '短观大型制造业', '季', '点', '业况判断 DI，当期与预测分列', boj),
   jpGrowth(76, 'jp.tankan.services', '短观大型非制造业', '季', '点', '业况判断 DI，当期与预测分列', boj),
   jpGrowth(76, 'jp.tankan.capex', '短观资本开支计划', '季', '%', '按财年、企业规模和调查轮次记录同比', boj),
@@ -255,7 +256,7 @@ const japan: Row[] = [
   ...['jp.core_cpi', 'jp.core_core_cpi', 'jp.cpi.services', 'jp.cpi.energy']
     .map(id => listed(78, id, verified('日本总务省统计局', 'e-Stat 全国表，2025 年基期', true), jpPrices)),
   ...['jp.wages.nominal', 'jp.wages.real']
-    .map(id => listed(79, id, verified('日本厚生劳动省', '月度初报及确报分版，5 人以上单位', true), jpLabor)),
+    .map(id => listed(79, id, verified('日本厚生劳动省', '34 期初报及确报分版，5 人以上单位', true), jpLabor)),
   jpLabor(80, 'jp.shunto', '春斗谈判涨幅', '年内多轮', '%', '区分加薪总幅与基本工资及汇总轮次', '日本劳动组合总联合会'),
   listed(null, 'jp.spending', verified('日本总务省统计局', 'e-Stat 家计调查长期表 1-1，实际消费支出', true), jpLabor),
   listed(81, 'jp.policy_rate', verified(boj, '会议公布的无担保隔夜拆借利率目标附近水平', true), jpMoney),
@@ -266,7 +267,7 @@ const japan: Row[] = [
     listed(83, id, verified('日本财务省', '按日本当地交易日，报价日与可得日分开', true), jpFiscal)),
   jpFiscal(84, 'jp.budget.deficit', '财政赤字', '年', '亿日元', '中央政府一般会计财政收支，区分财年和日历年', '日本财务省'),
   ...['jp.trade.balance', 'jp.exports.yoy', 'jp.imports.yoy']
-    .map(id => listed(85, id, verified('日本财务省海关', 'XML 月报，保留初值和详报', true), jpTrade)),
+    .map(id => listed(85, id, verified('日本财务省海关', '35 个月，保留初报、各阶段详报和年度确定版，个别中间版本缺失', true), jpTrade)),
 ]
 
 const lead = group('全球', '全球先行')
@@ -276,7 +277,7 @@ const fx = group('全球', '外汇')
 const goods = group('全球', '商品与贵金属')
 const equity = group('全球', '权益')
 const market = licensed('Wind Alice、富途牛牛', '已核 Wind 日频和富途日线，估值时刻、延迟及留存权限待核')
-const indexSource = verified('同花顺金融数据 API', '本机 66 个交易日，仅 12 月 21 至 25 日另经 Wind 两位小数核对', true)
+const indexSource = verified('同花顺金融数据 API', '2026 年 1 月 5 日至 12 月 25 日本机 238 个交易日，仅最后 5 日另经 Wind 两位小数核对', true)
 function checkedSeries(target: string, source: string) {
   const item = [...windChecks.values()].find(s => s.target === target)!
   const scope = item.candidate ? '候选' : '仅核读取'

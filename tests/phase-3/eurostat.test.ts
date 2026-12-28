@@ -8,7 +8,7 @@ const price = {
   id: ['freq', 'unit', 'coicop18', 'geo', 'time'], size: [1, 1, 1, 1, 1], value: { 0: 2.6 },
   dimension: {
     freq: dimension({ M: 0 }), unit: dimension({ RCH_A: 0 }), coicop18: dimension({ TOTAL: 0 }),
-    geo: dimension({ EA21: 0 }), time: dimension({ '2026-03': 0 }),
+    geo: dimension({ EA: 0 }), time: dimension({ '2026-03': 0 }),
   },
 }
 const gdp = {
@@ -33,11 +33,11 @@ it('与实际取数样本一致，现行序列按采集时刻可见，保留数�
     expect(await fetchEurostat(sample.period, request)).toEqual([sample])
     expect(request).toHaveBeenCalledExactlyOnceWith(sample.url, expect.objectContaining({ redirect: 'error' }))
     expect(sample).toMatchObject({
-      vintage: 'current', timeBasis: 'retrieval', plannedAt: null, releasedAt: null, firstSeenAt: sample.knownAt,
+      vintage: i === 0 ? 'current.ea' : 'current', timeBasis: 'retrieval', plannedAt: null, releasedAt: null, firstSeenAt: sample.knownAt,
     })
     expect(sample.locator).toContain(cube.updated)
   }
-  expect(eurostatSample[0].url).toContain('prc_hicp_minr?lang=en&time=2026-03&geo=EA21&unit=RCH_A&coicop18=TOTAL')
+  expect(eurostatSample[0].url).toContain('prc_hicp_minr?lang=en&time=2026-03&geo=EA&unit=RCH_A&coicop18=TOTAL')
   expect(eurostatSample[1].url).toContain('geo=EA21&geo=DE&geo=FR&unit=CLV_PCH_PRE&s_adj=SCA&na_item=B1GQ')
   expect(eurostatSample[1].locator).toContain('DE=p')
 })

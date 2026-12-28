@@ -7,7 +7,9 @@ import { fetchEcbRange } from './ecb.ts'
 import { fetchEuBondRange } from './euBonds.ts'
 import { fetchTreasuryRange } from './treasury.ts'
 import { fedDates, fetchFedHistory } from './fed.ts'
-import { claimsDates } from './claims.ts'
+import { claimsDates, createClaimsHistoryReader } from './claims.ts'
+import { latestEdition } from '../data/store.ts'
+import { missingEditions } from './historyEditions.ts'
 import { sessions } from './historySessions.ts'
 import { fetchEurostatRange, type EuroFeed } from './eurostat.ts'
 import { reviewedHicp } from './euroHistory.ts'
@@ -26,6 +28,20 @@ function due(db:DatabaseSync, feed:Task['feed'], target:string, at:string) {
   if (feed==='fed') return fedDates(target,undefined,at).length
   if (feed==='claims') return claimsDates(target,at).length
   return sessions(db,feedFamilies[feed][0],target,at)?.expected.length ?? 0
+}
+
+// Check both the stored editions and the independently verified calendars.
+function checkedPartition(db: DatabaseSync, feed: Task['feed'], target: string, at: string) {
+  const family = feedFamilies[feed][0]
+  if (feed === 'hicp' || feed === 'eu-prices') {
+    return /^current\.ea(?:\.v\d+)?$/.test(latestEdition(db,family,target,at)?.vintage ?? '')
+  }
+  if (missingEditions(db,feed,target,at).length) return false
+  if (feed !== 'eu-bonds' && feed !== 'it-bonds') return true
+  const calendar = sessions(db,family,target,at)!
+  const days = new Set(db.prepare(`SELECT DISTINCT period FROM releases WHERE family=?
+    AND period BETWEEN ? AND ? AND known_at<=?`).all(family,target+'-01',target+'-31',at).map(row=>row.period))
+  return calendar.expected.every(d=>days.has(d)) && !calendar.closed.some(d=>days.has(d))
 }
 
 // Select only feeds accepted by the ordinary public reader. The 12-period
@@ -53,7 +69,8 @@ export function historyPlan(db: DatabaseSync, feed: string, from: string, to: st
     const seen = String(prior?.completed_at ?? '')
     const received = quarterly(feed) ? seen.slice(0,4) + '-Q' + Math.ceil(+seen.slice(5,7)/3) : seen.slice(0,7)
     if (!refresh && prior?.status === 'ok' && target < received && seen <= now.toISOString() &&
-      due(db,first.feed,target,seen)===due(db,first.feed,target,now.toISOString())) completed.push(target)
+      due(db,first.feed,target,seen)===due(db,first.feed,target,now.toISOString()) &&
+      checkedPartition(db,first.feed,target,now.toISOString())) completed.push(target)
     else tasks.push({feed:first.feed,target})
   }
   return { feed, from, to, refresh, paused, completed, tasks }
@@ -67,8 +84,10 @@ const modelArchive = (period:string) => period >= '2024-Q1' && period <= '2026-Q
 // A failed download is reported once, and cannot trigger a request per month.
 function historyReader({tasks}: Plan) {
   const files = new Map<string, Promise<Map<string,Release[]>>>()
+  const readClaims = createClaimsHistoryReader()
   return async (task: Task, request: typeof fetch, fallback: () => Promise<Release[]>) => {
     const {feed,target} = task
+    if (feed==='claims') return readClaims(target,request)
     if (feed==='rrr') {
       const checked = reviewedRrr(target,new Date().toISOString())
       if (checked.length) return checked

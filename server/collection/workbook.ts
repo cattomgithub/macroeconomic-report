@@ -28,7 +28,7 @@ export async function readWorkbookSheet(buffer: Buffer, sheet: string | number):
 }
 
 // Callers construct fixed official URLs after checking the release and reference period.
-export async function fetchSheet(url: string, sheet: string | number, request: typeof fetch = fetch): Promise<SheetData | null> {
+export async function fetchWorkbook(url: string, request: typeof fetch = fetch): Promise<Buffer | null> {
   const source = new URL(url)
   if (source.protocol !== 'https:' || source.username || source.password) throw new Error('check_manually')
   const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(25_000) })
@@ -53,5 +53,10 @@ export async function fetchSheet(url: string, sheet: string | number, request: t
   if (size > maxBytes) throw new Error('check_manually')
   const data = Buffer.concat(chunks)
   if (archivePage && data.includes('<h1>The Page You Requested Was Not Found</h1>')) return null
-  return readWorkbookSheet(data, sheet)
+  return data
+}
+
+export async function fetchSheet(url: string, sheet: string | number, request: typeof fetch = fetch): Promise<SheetData | null> {
+  const data = await fetchWorkbook(url, request)
+  return data && readWorkbookSheet(data, sheet)
 }

@@ -88,6 +88,15 @@ export const additionalIndicators: Indicator[] = [
 ]
 
 export const catalog = [...indicators, ...additionalIndicators]
+const monthlyStarts = new Map(catalog.filter(i=>i.frequency === '月' && i.validFrom)
+  .map(i=>[i.id, i.validFrom!.slice(0,7)]))
+// The old activity bulletin only reported investment excluding utilities.
+monthlyStarts.set('cn.investment.infrastructure_broad', '2026-01')
+
+export function appliesInMonth(id: string, period: string) {
+  return period >= (monthlyStarts.get(id) ?? '')
+}
+
 export function initializeCatalog(db: DatabaseSync) {
   registerDictionary(db, [...sources, ...additionalSources], catalog)
 }

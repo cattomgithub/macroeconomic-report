@@ -166,15 +166,19 @@ const newest = [
   desc(sql`CASE WHEN ${r.family} IN ('CN-PMI','CN-GDP') THEN
     CASE WHEN ${r.vintage} LIKE 'historical.%' THEN 0 WHEN ${r.vintage} LIKE 'revised.%' THEN 2 ELSE 1 END
     WHEN ${r.family} IN ('CN-MONEY','CN-LOANS') AND ${r.vintage}='reprint' THEN -1
+    WHEN ${r.family}='US-CLAIMS' AND ${r.vintage} LIKE 'current%' THEN -2
+    WHEN ${r.family}='US-CLAIMS' AND ${r.vintage}='historical.2025-11-20' THEN 1
     WHEN ${r.family}='CN-AFRE' AND ${r.vintage} LIKE 'current%' THEN 2
     WHEN ${r.family} IN ('EA-HICP','EA-PRICES') THEN
-    CASE WHEN ${r.vintage} LIKE 'current%' THEN 3 WHEN ${r.vintage} LIKE 'flash%' THEN 1 ELSE 2 END
+    CASE WHEN ${r.vintage}='current.ea' OR ${r.vintage} LIKE 'current.ea.v%' THEN 4
+      WHEN ${r.vintage} LIKE 'current%' THEN 3 WHEN ${r.vintage} LIKE 'flash%' THEN 1 ELSE 2 END
     ELSE 0 END`),
   desc(sql`CASE WHEN ${r.family}='US-GDPNOW' THEN substr(${r.vintage}, 7, 10) END`),
   // Japan publishes monthly and quarterly bulletins in stages. A later download of the
   // provisional file cannot supersede a detailed version already on hand.
   desc(sql`CASE WHEN ${r.family} IN ('JP-TRADE', 'JP-WAGES', 'JP-TOKYO', 'JP-GDP') THEN
-    CASE WHEN ${r.vintage} LIKE 'full%' THEN 3 WHEN ${r.vintage} LIKE 'second%' THEN 2 ELSE 1 END
+    CASE WHEN ${r.vintage} LIKE 'fixed%' OR ${r.vintage} LIKE 'second.revised%' THEN 4
+      WHEN ${r.vintage} LIKE 'full%' THEN 3 WHEN ${r.vintage} LIKE 'second%' THEN 2 ELSE 1 END
     ELSE 0 END`),
   desc(sql`coalesce(${r.releasedAt}, ${r.plannedAt}, ${r.knownAt})`), desc(r.knownAt), desc(r.id)]
 

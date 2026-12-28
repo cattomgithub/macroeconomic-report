@@ -3,12 +3,13 @@ import { dataset, transaction } from '../db.ts'
 import { claim, complete, enqueue, fail } from '../jobs.ts'
 import { latestEdition, missingSince, recordRelease, validPeriod } from '../data/store.ts'
 import type { Release } from '../data/types.ts'
-import { catalog } from './catalog.ts'
+import { appliesInMonth, catalog } from './catalog.ts'
 import { fedDates } from './fed.ts'
-import { claimsDates } from './claims.ts'
+import { claimsDates, isClaimsSuspended } from './claims.ts'
 import { gdpNowArchiveUrl, gdpNowCommentaryUrl } from './gdpNow.ts'
 import { archiveCalculation, calculate, definitions } from './derived.ts'
 import { feedFamilies, quarterly, type Feed } from './feeds.ts'
+import { missingEditions } from './historyEditions.ts'
 import { sessions } from './historySessions.ts'
 export type { Feed } from './feeds.ts'
 
@@ -67,13 +68,28 @@ export function appendEdition(db: DatabaseSync, row: Release) {
   })
 }
 
-function checkPriorPeriods(row: Release) {
+function checkClaimsTable(row: Release) {
+  const national = row.vintage === 'current' && row.timeBasis === 'retrieval' &&
+    row.url === 'https://oui.doleta.gov/unemploy/wkclaims/report.asp' && row.releasedAt === null
+  const dated = row.vintage === 'historical.2025-11-20' &&
+    row.url === 'https://oui.doleta.gov/press/2025/112025.pdf' && row.releasedAt === '2025-11-20T13:30:00.000Z'
+  if ((!national && !dated) || row.sourceId !== 'dol' || row.observations.length !== 2 ||
+    row.plannedAt !== null || row.knownAt < '2025-11-20T13:30:00.000Z') throw new Error('check_manually')
+}
+
+function checkPriorPeriods(row: Release, history: boolean) {
   if (row.family === 'US-CLAIMS') {
+    const table = isClaimsSuspended(row.period)
+    if (table && history) checkClaimsTable(row)
+    else if (table || row.vintage !== 'initial') throw new Error('check_manually')
     for (const [id, lag] of [['us.claims.initial', 0], ['us.claims.continuing', 7]] as const) {
       const series = row.observations.filter(o => o.indicatorId === id)
       const point = (days: number) => series.find(o => Date.parse(row.period) - Date.parse(o.period) === days * 86400000)
       const current = point(lag), prior = point(lag + 7)
-      if (!current || !prior || series.length !== 2 || current.before !== null || prior.value !== current.previous) {
+      if (table) {
+        if (!current || series.length !== 1 || current.before !== null || current.previous !== null ||
+          !Number.isSafeInteger(current.value) || current.value < 0) throw new Error('check_manually')
+      } else if (!current || !prior || series.length !== 2 || current.before !== null || prior.value !== current.previous) {
         throw new Error('check_manually')
       }
     }
@@ -107,7 +123,7 @@ function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[], h
       throw new Error('check_manually')
     }
     unique.add(key)
-    checkPriorPeriods(row)
+    checkPriorPeriods(row,history)
     const keys = new Set<string>()
     for (const o of row.observations) {
       const obs = o.indicatorId + '/' + o.period + '/' + (o.scope ?? '')
@@ -133,15 +149,25 @@ function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[], h
   }
 
   const issues: Issue[] = []
-  if (history && (feed === 'hicp' || feed === 'eu-prices') && !rows.some(row=>row.vintage==='current')) {
+  if (history && (feed === 'hicp' || feed === 'eu-prices') && !rows.some(row=>row.vintage==='current.ea')) {
     issues.push({period:target,code:'missing_current'})
   }
   if ((feed === 'fed' || feed === 'claims') && dataset(db) === 'live') {
     for (const period of feed === 'fed' ? fedDates(target) : claimsDates(target)) {
       if (!periods.has(period)) issues.push({ period, code: 'missing_week' })
+      else if (history && feed === 'claims' && isClaimsSuspended(period)) {
+        const versions = rows.filter(r=>r.period===period).map(r=>r.vintage)
+        if (!versions.includes('current')) issues.push({period,code:'missing_current'})
+        if (!versions.includes('historical.2025-11-20')) issues.push({period,code:'missing_archive'})
+      }
     }
   }
   const cutoff = new Date().toISOString()
+  if (history && dataset(db) === 'live') {
+    for (const edition of missingEditions(db,feed,target,cutoff)) {
+      issues.push({period:target, code:'missing_edition_' + edition.toLowerCase().replaceAll(/[.-]/g,'_')})
+    }
+  }
   if (history && dataset(db) === 'live' && !quarterly(feed)) {
     // Entirely absent dates have no row to trigger the per-cell check
     // below. Do not revoke an older observation on an incomplete download.
@@ -161,6 +187,7 @@ function ingest(db: DatabaseSync, feed: Feed, target: string, rows: Release[], h
   }
   for (const [period, actual] of periods) {
     for (const indicatorId of expected) {
+      if (!appliesInMonth(indicatorId,period)) continue
       if (!actual.has(indicatorId)) {
         const detectedAt = rows.filter(r => r.period === period).map(r => r.knownAt).sort().at(-1)
         const absentPeriod = indicatorId === 'us.claims.continuing'

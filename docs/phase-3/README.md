@@ -2,7 +2,7 @@
 
 [指标清单](../../Idea.md)列出研究范围、指标口径与观察重点。出刊节奏、研究顺序、首页与报告详情按[已确认的规划](page://page_8bab8bf652c88191a006e4b777a1e313)执行。报告从市场定价切入，先看领先指标，再用硬数据验证。下文的任务时刻只用于取数。四类定期报告的截止和出刊时间、重大事件点评的触发和审阅留在后续阶段。
 
-**最新进度见 [P3 历史完整性与质量验收](p3.md)**。本机实际库的 [111 项历史明细](history-coverage.md)覆盖各来源可核实的日期。回填前可用 `history-plan` 检查分批范围。使用 [交易日历](history-calendar.md)和已核发布版本检查滚动窗口。
+**最新进度见 [P3 历史补核](p3-supplement.md)**。另见[首轮验收](p3.md)和[人民币贷款差分估算](loan-estimates.md)。本机实际库的 [111 项历史明细](history-coverage.md)覆盖各来源可核实的日期。回填前可用 `history-plan` 检查分批范围。使用 [交易日历](history-calendar.md)和已核发布版本检查滚动窗口。
 
 [P2 后续核验](p2-verification.md)新增[商业 PMI 期次](commercial-pmi.md)、[期货交割月与黄金下午场](commodity-basis.md)、[信用与航运日历](credit-shipping.md)，复测富途和同花顺。[上轮补充核验](p2-supplement.md)的两条境内指数仍有 10 次逐日对照按两位小数通过。授权和统计定义限制见[P2 首轮](p2.md)。
 

@@ -57,8 +57,8 @@ it('两次发布可重放，按可知时点分别查询初请和续请修订，�
 it('美东时钟切换、跨年和访问限制。错误页和超限输入均不交给 PDF 解析器', async () => {
   expect(claimsDates('2026-04', '2026-04-09T12:29:59.999Z')).toEqual([])
   expect(claimsDates('2026-04', first.releasedAt!)).toEqual(['2026-04-04'])
-  expect(claimsDates('2025-12', '2026-01-01T13:29:59.000Z')).not.toContain('2025-12-27')
-  expect(claimsDates('2025-12', '2026-01-01T13:30:00.000Z')).toContain('2025-12-27')
+  expect(claimsDates('2025-12', '2025-12-31T13:29:59.000Z')).not.toContain('2025-12-27')
+  expect(claimsDates('2025-12', '2025-12-31T13:30:00.000Z')).toContain('2025-12-27')
   for (const status of [403, 429]) {
     const request = vi.fn<typeof fetch>(async () => new Response('private', { status }))
     await expect(fetchClaims('2026-04', request)).rejects.toEqual(new Error('http_' + status))

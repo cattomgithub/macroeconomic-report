@@ -11,6 +11,7 @@ import { historyAudit, historySeries, validHistoryRange } from '../../server/col
 import { fillHistory, historyPlan } from '../../server/collection/historyFill.ts'
 import { fetchTreasuryRange } from '../../server/collection/treasury.ts'
 import { fetchEcbRange, ecbSample } from '../../server/collection/ecb.ts'
+import { calendarDay } from '../../server/collection/historyCalendar.ts'
 import { fetchEuBondRange } from '../../server/collection/euBonds.ts'
 import { calculate } from '../../server/collection/derived.ts'
 import { claimsSample } from '../../server/collection/claims.ts'
@@ -74,9 +75,11 @@ it('共享汇率与德法年表，严格拒绝跨年、串月或空数值伪装�
 
 it('断点续采跳过完整历史分区，只抓未成功月份，限流后暂停同一来源',async()=>{
   const {db}=fixture()
+  const january=Array.from({length:31},(_,i)=>'2025-01-'+String(i+1).padStart(2,'0'))
+    .filter(day=>calendarDay('EU-BONDS',day)==='expected')
+    .flatMap(date=>[{seriesId:'DEGVB10Y',date,value:1},{seriesId:'FRGVB10Y',date,value:0}])
   const request=vi.fn<typeof fetch>(async url=>String(url).includes('2025-02') && !String(url).includes('2025-01')
-    ? new Response(null,{status:429}) : asJson([{seriesId:'DEGVB10Y',date:'2025-01-02',value:1},
-      {seriesId:'FRGVB10Y',date:'2025-01-02',value:0}]))
+    ? new Response(null,{status:429}) : asJson(january))
   const run=await fillHistory(db,'eu-bonds','2025-01','2025-03',false,request)
   expect(run.runs.map(r=>r.status)).toEqual(['ok','pending','pending'])
   expect(request).toHaveBeenCalledTimes(1)
@@ -141,7 +144,7 @@ it('Eurostat 的首次快报、月报和常规现值使用各自截点，原稿�
   const axis=(key:string)=>({category:{index:{[key]:0}}})
   const payload={version:'2.0',class:'dataset',source:'ESTAT',updated:'2026-12-20T07:00:00Z',
     extension:{agencyId:'ESTAT',id:'PRC_HICP_MINR'},id:['freq','unit','coicop18','geo','time'],size:[1,1,1,1,1],
-    dimension:{freq:axis('M'),unit:axis('RCH_A'),coicop18:axis('TOTAL'),geo:axis('EA21'),time:axis('2026-05')},value:{}}
+    dimension:{freq:axis('M'),unit:axis('RCH_A'),coicop18:axis('TOTAL'),geo:axis('EA'),time:axis('2026-05')},value:{}}
   const first=await fillHistory(db,'hicp','2026-05','2026-05',false,async()=>asJson(payload))
   expect(first.runs[0]).toMatchObject({status:'partial',issues:[{code:'missing_current'}]})
   expect(historyPlan(db,'hicp','2026-05','2026-05').completed).toEqual([])
@@ -151,7 +154,7 @@ it('Eurostat 的首次快报、月报和常规现值使用各自截点，原稿�
   const summary=historySeries(db,'ea.hicp.yoy','2026-05','2026-05',new Date().toISOString())!
   expect(summary.summary).toMatchObject({periods:1,editions:3,multipleEditions:1,firstReleasePeriods:1,zeroCells:1})
   expect(summary.periods[0].versions.map(r=>[r.vintage,r.selected])).toEqual([
-    ['current',true],['final',false],['flash',false],
+    ['current.ea',true],['final',false],['flash',false],
   ])
   expect(summary.periods[0].evidence?.documents).toHaveLength(2)
 })
@@ -160,7 +163,7 @@ it('首发和现行表同刻入库时，现行表的缺项不能由旧稿覆盖'
   const {db}=fixture()
   const releases=reviewedHicp('eu-prices','2026-03',now)
   const final=releases[1]
-  const current={...final,vintage:'current',observations:final.observations.slice(0,2)}
+  const current={...final,vintage:'current.ea',observations:final.observations.slice(0,2)}
   const result=await collectBatch(db,'eu-prices','2026-03','test:history',async()=>[...releases,current])
   expect(result.status).toBe('partial')
   expect(observationAt(db,'ea.hicp.services','2026-03',now)).toBeUndefined()

@@ -1,5 +1,7 @@
 # Eurostat 现行序列
 
+**HICP 默认口径已在 [P3 补核](#地区口径复核)改为 EA**。下文首次实测及旧冲突记录保留当时的地区代码和核验时间。GDP、贸易、就业等地区代码保持不变。
+
 [Eurostat 数据接口说明](https://ec.europa.eu/eurostat/en/web/user-guides/data-browser/api-data-access/api-introduction)明确常规接口只提供最新版。这里的时间截点从本地取得并核验结果时开始。重建历史初值仍要查[第一阶段的定日公告](../phase-1/README.md)或查询当时已留存的版本。
 
 ## 取数范围与实测
@@ -73,3 +75,18 @@
 | 7 月全项目 | 2.9% | 3.0% | [12 月 17 日](https://ec.europa.eu/eurostat/en/web/products-euro-indicators/w/2-17122026-ap) |
 
 表格与说明由本项目摘编自 Eurostat，Eurostat 不对中文翻译、比较或处理结果负责。可运行 `node_modules/.bin/vitest run tests/phase-3/euroHistory.test.ts tests/phase-3/eurostat.test.ts tests/phase-3/euro-extension.test.ts` 离线复查。
+
+## 地区口径复核
+
+2026 年 12 月 28 日，使用同一请求中的两个 `geo` 成员复核 2026 年 1 至 11 月的总项、核心、能源、服务同比。单位 `RCH_A`、分类 `coicop18`、时间区间相同。[Eurostat HICP 方法手册表 11.4.28](https://ec.europa.eu/eurostat/documents/3859598/18594110/KS-GQ-24-003-EN-N.pdf#page=336)将 `EA` 列为随成员变化的官方欧元区总体，固定成员组供分析用。虽然 2026 年两者都含 21 国，同比仍涉及上年成员范围和链式计算。以前定日稿定位中的 EA21 指当年成员数，不能据此把统计接口也指定为固定成员。
+
+| 2026 年复核 | 变动成员 EA | 固定 21 国 EA21 |
+| --- | --- | --- |
+| [首次发布专表，FLS 与 FIN](https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_fpd?lang=en&sinceTimePeriod=2026-01&untilTimePeriod=2026-11&geo=EA&geo=EA21&unit=RCH_A&coicop18=TOTAL&coicop18=TOT_X_NRG_FOOD&coicop18=NRG&coicop18=SERV)，10:42:20.812 UTC | 与 22 份原稿的 88 个数值全部相同 | 与原稿有 13 项差异 |
+| [现行表](https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?lang=en&sinceTimePeriod=2026-01&untilTimePeriod=2026-11&geo=EA&geo=EA21&unit=RCH_A&coicop18=TOTAL&coicop18=TOT_X_NRG_FOOD&coicop18=NRG&coicop18=SERV)，10:42:17.233 UTC | 44 项中 42 项与首次正式稿相同，另两项有前述更正依据 | 同两项有更正依据，另四项重现前表差异 |
+
+已单独用 EA 重取 3 月总项、10 月三个分项作为离线复测样本。再以全年已公布的 11 个月为区间，分别取[总项](https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?lang=en&sinceTimePeriod=2026-01&untilTimePeriod=2026-11&geo=EA&unit=RCH_A&coicop18=TOTAL)和[三个分项](https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?lang=en&sinceTimePeriod=2026-01&untilTimePeriod=2026-11&coicop18=TOT_X_NRG_FOOD&coicop18=NRG&coicop18=SERV&geo=EA&unit=RCH_A)。两组可知时间依次是 10:45:49.129 和 10:45:51.887 UTC。合计 6 次官方 API 访问。全量复核完成后，历史接口的 `evidence.fixedComposition` 保留原对照。未将地区差额写成统计修订。
+
+仅对 HICP 四个指标新增 `current.ea`。该版优先于旧 `current`，两类后续重读独立留版。原稿仍用于快报和首次正式稿。按旧截点仍能重现原始警告。选到不同地区口径的混合窗口时返回 `basis_mismatch`，不静默拼接。区间仅有旧 EA21 任务成功时，`history-plan` 会把该期重新列入计划。本次未把分类切换前的现行重算历史加入主序列。
+
+上述数据由本项目摘编自 Eurostat。地区比对与翻译由本项目负责。

@@ -33,7 +33,7 @@ it('区外贸易按流向代码匹配，拒绝区内、未季调及差额不一�
 })
 it('核心通胀、能源和服务必须对应各自分类，禁止用总体替代核心或零售金额替代数量', async () => {
   vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime('2026-12-28T00:00:00Z')
-  const p = (axis: string[]) => read('eu-prices', cube('PRC_HICP_MINR', { coicop18: axis, unit: 'RCH_A' }, [3, 2, 0]))
+  const p = (axis: string[]) => read('eu-prices', cube('PRC_HICP_MINR', { geo: 'EA', coicop18: axis, unit: 'RCH_A' }, [3, 2, 0]))
   expect((await p(['SERV','TOT_X_NRG_FOOD','NRG']))[0].observations.map(o => o.value)).toEqual([2, 0, 3])
   await expect(p(['SERV','TOTAL','NRG'])).rejects.toThrow('check_manually')
   const retail = { indic_bt: 'TOVT', unit: 'PCH_PRE', nace_r2: 'G47', s_adj: 'SCA' }

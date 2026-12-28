@@ -12,6 +12,12 @@ export function one<T>(items: T[]): T {
 export const gdpCodes = ['A191RL', 'DPCERY', 'Y033RY', 'A019RY']
 const names = ['Gross domestic product', 'Personal consumption expenditures', 'Equipment', 'Net exports of goods and services']
 
+function adjacent(row: Row, col: number) {
+  const value = row[col], previous = row[col - 1]
+  check(typeof value === 'number' && Number.isFinite(value) && typeof previous === 'number' && Number.isFinite(previous))
+  return { value, previous }
+}
+
 // BEA 1.1.2 mixes a growth rate in line 1 with percentage-point contributions below it.
 export function gdpValues(rows: SheetData, period: string, publication: string) {
   const current = period.replace('-', '')
@@ -28,9 +34,26 @@ export function gdpValues(rows: SheetData, period: string, publication: string) 
   return gdpCodes.map((code, i) => {
     const row = one(rows.filter(r => r[2] === code))
     check(row[1] === names[i] && String(row[0]) === ['1', '2', '11', '15'][i])
-    const value = row[col], prior = row[col - 1]
-    check(typeof value === 'number' && Number.isFinite(value) && typeof prior === 'number' && Number.isFinite(prior))
-    return { value, previous: prior }
+    return adjacent(row, col)
+  })
+}
+
+// Release-package Table 2 uses different line numbers from NIPA 1.1.2.
+// The leftmost columns are annual figures. Only the last two are used here.
+export function gdpReleaseValues(contents: SheetData, rows: SheetData, period: string, publication: string) {
+  const year = Number(period.slice(0, 4)), q = Number(period[6])
+  check(contents[0]?.[0] === 'Release Date' && contents[0][2] === publication &&
+    rows[0]?.[0] === 'Table 2. Contributions to Percent Change in Real Gross Domestic Product' &&
+    rows[1]?.[0] === 'Line' && rows[2]?.[0] === 'Line' && rows[3]?.[0] === 'Line' &&
+    rows[4]?.[1] === 'Percent change at annual rate:' && rows[6]?.[1] === 'Percentage points at annual rates:')
+  const col = rows[3].length - 1
+  check(col >= 3 && [col - 1, col].every(c => rows[1][c] === 'Seasonally adjusted at annual rates') &&
+    rows[2][col] === year && rows[2][col - 1] === year - Number(q === 1) &&
+    ['Q' + q, 'Q' + q + ' r'].includes(String(rows[3][col])) && rows[3][col - 1] === 'Q' + (q === 1 ? 4 : q - 1))
+  return names.map((label, i) => {
+    const row = one(rows.filter(r => r[0] === [1, 2, 30, 43][i]))
+    check(row[1] === label && row.length === col + 1)
+    return adjacent(row, col)
   })
 }
 

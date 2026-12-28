@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { fetchPmiRelease } from '../../scripts/phase-1/nbs-pmi.mjs'
 import type { Release } from '../data/types.ts'
 import { htmlDocument } from './documents.ts'
+import { archivedDay, archivedNbs } from './nbsArchive.ts'
 
 export const locators = {
   'CN-PMI': '制造业和非制造业正文、季调表 1 至表 3',
@@ -41,12 +42,14 @@ export function target(family: NbsFamily, period: string) {
     const title = compact(name).replace(/-国家统计局$/, '')
     switch (family) {
       case 'CN-PMI': return title === label + '中国采购经理指数运行情况'
-      case 'CN-CPI': return title.startsWith(label + '份居民消费价格同比')
-      case 'CN-PPI': return title.startsWith(label + '份工业生产者出厂价格同比')
+      case 'CN-CPI': return title.startsWith(label + '份居民消费价格同比') ||
+        (year === 2024 && title.startsWith(label + '份居民消费价格') && /价格(?:环比)?上涨\d+\.\d%$/.test(title))
+      case 'CN-PPI': return title.startsWith(label + '份工业生产者出厂价格同比') ||
+        (year < 2026 && title.startsWith(label + '份工业生产者出厂价格') && /价格(?:环比|降幅)/.test(title))
       case 'CN-GDP': return gdpLabels.some(q => title === year + '年' + q + '国内生产总值初步核算结果')
       case 'CN-ACTIVITY': return (title.startsWith(activityLabel) ||
         (month >= 3 && month % 3 !== 0 && title.startsWith('1—' + month + '月份'))) &&
-        /经济(运行|实现|发展|总体|保持|稳|延续)/.test(title)
+        /经济(运行|实现|发展|总体|保持|稳|延续|开局|顶住|迎难)/.test(title)
       case 'CN-INFRA': {
         const span = month === 12 ? '' : '1—' + month + '月份'
         const end = /^(.+)全国固定资产投资(基本情况|增长\d+\.\d%)$/.exec(title)
@@ -137,9 +140,24 @@ function prices(a: Article, t: Target, cpi: boolean, title: string): Values {
   check(header[1] === '环比涨跌幅（%）' && header[2] === '同比涨跌幅（%）')
   const name = cpi ? '居民消费价格' : '工业生产者出厂价格'
   const value = number(row(rows, name, header.length)[2])
-  const lead = t.label + '份，全国' + name + '同比'
-  check(a.text.startsWith(lead) && growth(a.text.slice(lead.length)) === value)
-  const stated = title.split('同比')[1]
+  const prefix = t.label + '份，'
+  check(a.text.startsWith(prefix))
+  let lead = a.text.slice(prefix.length)
+  // In January 2024 the CPI bulletin leads with MoM. July 2025 PPI
+  // similarly puts the producer YoY comparison in the next sentence.
+  if (t.period === '2024-01') {
+    const context = cpi ? /^受节日效应影响[^。]+。其中，[^。]+。1月份，受[^，]+，/ : /^受国际大宗商品价格波动影响，/
+    lead = lead.replace(context, '')
+  }
+  if (!cpi && t.period === '2025-07') {
+    lead = lead.replace(/^全国工业生产者出厂价格环比[^。]+。工业生产者出厂价格同比/, '全国' + name + '同比')
+  }
+  const joint = !cpi && lead.startsWith('全国工业生产者出厂价格和购进价格同比均')
+  const marker = '全国' + name + (joint ? '和购进价格同比均' : '同比')
+  check(lead.startsWith(marker) && growth(lead.slice(marker.length)) === value)
+  if (joint) check(number(row(rows, '工业生产者购进价格', header.length)[2]) === value)
+  const stated = cpi && title.startsWith(t.label + '份居民消费价格上涨')
+    ? title.split('居民消费价格')[1] : title.split('同比')[1]
   if (/^(上涨|下降)\d|^持平/.test(stated)) check(growth(stated) === value)
   return cpi
     ? { 'cn.cpi.yoy': value, 'cn.core_cpi.yoy': number(row(rows, '其中：不包括食品和能源', header.length)[2]) }
@@ -176,9 +194,11 @@ function gdp(a: Article, t: Target, title: string): Values {
 function activity(a: Article, t: Target): Values {
   // In Jan/Feb a combined figure is not an observation for either individual month.
   check(t.month >= 3)
-  const main = unique(a.tables.filter(item => item.caption.startsWith(t.year + '年')
-    && item.caption.endsWith('主要指标数据'))).rows
-  check(isDeepStrictEqual(main[0], ['指标', t.month + '月', '1—' + t.month + '月'])
+  const combined = ({ 3: '一季度', 6: '上半年', 9: '前三季度', 12: '全年' } as Record<number, string>)[t.month]
+  const main = unique(a.tables.filter(item => (item.caption.startsWith(t.year + '年')
+    && item.caption.endsWith('主要指标数据')) || (combined &&
+      item.caption === t.label + '份及' + combined + '主要统计数据'))).rows
+  check(isDeepStrictEqual(main[0].map(cell => cell.replace('-', '—')), ['指标', t.month + '月', '1—' + t.month + '月'])
     && isDeepStrictEqual(main[1], ['绝对量', '同比增长（%）', '绝对量', '同比增长（%）']))
   const read = (label: string, column: number) => number(row(main, label, 5)[column])
   const output = read('规模以上工业增加值', 2)
@@ -206,9 +226,20 @@ function activity(a: Article, t: Target): Values {
   return values
 }
 
-function narrowInvestment(a: Article, t: Target): Values {
+function narrowInvestment(a: Article, t: Target, archived: boolean): Values {
   const match = /基础设施投资（不含电力、热力、燃气及水生产和供应业）(?:同比|比上年)([^。；]+)/g
   const values = [...a.text.matchAll(match)]
+  // Two early releases group the infrastructure component with the
+  // headline YTD growth. Require the complete YoY context before the
+  // paragraph switches to MoM and reject any second narrow measure.
+  if (archived && !values.length && ['2024-02','2024-03'].includes(t.period)) {
+    const start = '2024年1—' + t.month + '月份，全国固定资产投资（不含农户）'
+    const early = /^\d+亿元，同比增长\d+\.\d%（[^。]+），增速比[^。]+。其中，制造业投资增长\d+\.\d%，增速加快\d+\.\d个百分点；基础设施投资（不含电力、热力、燃气及水生产和供应业）(增长\d+\.\d%)，增速加快\d+\.\d个百分点。从环比看，/.exec(a.text.slice(start.length))
+    if (!early) return {}
+    check(a.text.startsWith(start) && a.text.match(/基础设施投资（不含电力/g)?.length === 1 &&
+      !a.text.includes('基础设施投资包括电力'))
+    return { 'cn.investment.infrastructure': growth(early[1]) }
+  }
   if (!values.length) return {}
   check(!a.text.includes('基础设施投资包括电力、热力生产和供应业'))
   check((t.month === 12 && a.text.includes(t.year + '年，全国固定资产投资（不含农户）')) ||
@@ -234,7 +265,8 @@ function extractTable(el: HTMLTableElement): Table {
   // In 2024 one editor container held the whole article. Newer pages can
   // wrap a single table. Only skip a wrapper if it holds just the table.
   const parent = el.parentElement
-  const container = parent?.classList.contains('ue_table') && parent.childElementCount === 1 ? parent : el
+  const wrapper = parent?.classList.contains('ue_table') || el.classList.contains('MsoNormalTable')
+  const container = wrapper && parent?.childElementCount === 1 ? parent : el
   let label = container.previousElementSibling
   while (label && !compact(label.textContent)) label = label.previousElementSibling
   const rows = Array.from(el.rows, tr => Array.from(tr.cells, td => compact(td.textContent)))
@@ -249,13 +281,17 @@ export async function parseNbs(family: NbsFamily, period: string, url: string, h
     if (past) check(past.period < period && past.year >= 2024 && past.year <= 2025 &&
       ((family === 'CN-PMI' && t.month === 12 && t.year === past.year) ||
        (family === 'CN-GDP' && period === '2026-Q3')))
-    const day = articleDay(url)
+    const day = archivedDay(family, period, url) ?? articleDay(url)
     check(day.startsWith(t.next) || (family === 'CN-PMI' && day.startsWith(period)))
     check(typeof html === 'string' && Buffer.byteLength(html) <= 2_097_152)
     const doc = htmlDocument(html)
     const meta = (name: string) => unique([...doc.querySelectorAll<HTMLMetaElement>('meta[name="' + name + '"]')]).content
-    const legacy = family === 'CN-INFRA' && period === '2024-05' &&
-      url === 'https://www.stats.gov.cn/sj/zxfb/202406/t20240617_1954714.html' &&
+    // Only use the old template where the inspected source lacked both
+    // metadata fields. The March activity bulletin already has them.
+    const oldTemplate = (family === 'CN-GDP' && period === '2024-Q1') ||
+      (family === 'CN-ACTIVITY' && ['2024-04','2024-05'].includes(period)) ||
+      (['CN-CPI','CN-PPI','CN-INFRA'].includes(family) && /^2024-0[1-5]$/.test(period))
+    const legacy = oldTemplate && archivedNbs(family, period) === url &&
       !doc.querySelector('meta[name="ArticleTitle"],meta[name="PubDate"]')
     const times = doc.body.textContent.match(/20\d\d\/\d\d\/\d\d\s+\d\d:\d\d/g)
     const title = legacy ? compact(doc.title).replace(/-国家统计局$/, '') : compact(meta('ArticleTitle'))
@@ -269,7 +305,8 @@ export async function parseNbs(family: NbsFamily, period: string, url: string, h
     check(new Date(observedAt).toISOString() === observedAt && releasedAt <= observedAt && Date.parse(observedAt) <= Date.now())
 
     const history: Values[] = []
-    const copies = Array.from(doc.querySelectorAll('.trs_editor_view'), root => {
+    const selector = legacy && family === 'CN-PPI' && period === '2024-01' ? '.TRS_Editor' : '.trs_editor_view'
+    const copies = Array.from(doc.querySelectorAll(selector), root => {
       const text = compact(root.textContent)
       const tables = Array.from(root.querySelectorAll('table'), extractTable)
       const article = { text, tables }
@@ -278,7 +315,7 @@ export async function parseNbs(family: NbsFamily, period: string, url: string, h
         case 'CN-PMI': return pmi(article, t)
         case 'CN-CPI': case 'CN-PPI': return prices(article, t, family === 'CN-CPI', title)
         case 'CN-ACTIVITY': return activity(article, t)
-        case 'CN-INFRA': return narrowInvestment(article, t)
+        case 'CN-INFRA': return narrowInvestment(article, t, archivedNbs(family, period) === url)
         case 'CN-GDP': return gdp(article, t, title)
       }
     })
@@ -299,7 +336,16 @@ export async function parseNbs(family: NbsFamily, period: string, url: string, h
       return [{ ...row, vintage: 'historical.' + period,
         locator: '引自国家统计局网站 www.stats.gov.cn，' + period + ' 原稿' + tables + '，历史表列 ' + past.period }]
     }
-    return Object.keys(values).length ? [makeRelease(family, period, url, releasedAt, observedAt, values)] : []
+    if (!Object.keys(values).length) return []
+    const row = makeRelease(family, period, url, releasedAt, observedAt, values)
+    if (family === 'CN-CPI' && period === '2024-01') {
+      row.locator = '居民消费价格全国同比段与主要数据表，同比涨跌幅列'
+    }
+    if (family === 'CN-ACTIVITY' && t.year < 2026) {
+      row.locator = '主要指标附表及投资、就业正文，工业、社零、失业率为当月，投资和商品房为累计'
+    }
+    if (archivedDay(family, period, url)) row.locator += '，以官方目录与正文一致日期为准'
+    return [row]
   } catch {
     throw Error('check_manually')
   }

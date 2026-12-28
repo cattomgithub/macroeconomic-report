@@ -55,3 +55,27 @@ it('按新年份目录发现原稿，未发布、错误期次及限流不以旧�
   await expect(fetchAfreYtd('2026-Q4', empty)).resolves.toEqual([])
   await expect(fetchAfreYtd('2026-Q4', async () => new Response('', { status: 429 }))).rejects.toThrow('http_429')
 })
+
+it('早期社融增量专题稿逐季核对原题、统计期、正文单位与官方目录日期，不按站点迁移日取时', async () => {
+  const title = '2025年一季度社会融资规模增量统计数据报告'
+  const url = 'https://www.pbc.gov.cn/diaochatongjisi/116219/116225/2025080618505029659/index.html'
+  const html = '<title>' + title + '</title><meta name="ArticleTitle" content="' + title + '">' +
+    '<meta name="PubDate" content="2025-04-13"><h2>' + title + '</h2>2025-04-13 17:00:00' +
+    '<div id="zoom"><p>初步统计，2025年一季度社会融资规模增量累计为12.3万亿元，比上年同期多1万亿元。</p>' +
+    '<p>注1：社会融资规模增量是指一定时期内获得的资金。</p></div>'
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(sample.knownAt)
+  const request = vi.fn(async (source: string | URL | Request) => {
+    expect(source).toBe(url)
+    return reply(html)
+  })
+  const [row] = await fetchAfreYtd('2025-Q1', request)
+  expect(request).toHaveBeenCalledOnce()
+  expect(row).toMatchObject({ period:'2025-Q1', vintage:'initial', knownAt:sample.knownAt,
+    releasedAt:'2025-04-13T09:00:00.000Z', observations:[{ value:12.3, indicatorId:'cn.afre.ytd' }] })
+  for (const bad of [html.replaceAll('2025-04-13','2025-08-06'), html.replace('12.3万亿元','12.3亿元'),
+    html.replace('初步统计，2025年一季度','初步统计，2025年3月份'), html.replace('增量累计为','余额为'),
+    html.replace('注1：','')]) {
+    expect(()=>parseAfreYtd('2025-Q1',url,bad,sample.knownAt)).toThrow('check_manually')
+  }
+  expect(()=>parseAfreYtd('2025-Q1',sample.url,html,sample.knownAt)).toThrow('check_manually')
+})

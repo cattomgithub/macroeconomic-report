@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { initializeCatalog } from '../../server/collection/catalog.ts'
-import { fetchJpGdp, jpGdpIndicators, jpGdpSample, parseJpGdpTables } from '../../server/collection/jpGdp.ts'
+import { fetchJpGdp, jpGdpBenchmark, jpGdpIndicators, jpGdpSample, parseJpGdpTables } from '../../server/collection/jpGdp.ts'
 import { collectBatch } from '../../server/collection/pipeline.ts'
 import { observationAt } from '../../server/data/store.ts'
 import { openWriter } from '../../server/db.ts'
@@ -152,4 +152,69 @@ it('不跟随错误目录、跨版 CSV 链接或重复来源，遇到 403、429 
     await expect(fetchJpGdp(period, read)).rejects.toThrow('http_' + status)
     expect(read).toHaveBeenCalledTimes(3)
   }
+})
+
+it('2025 年三季度同季两版跨基准，禁止当作同口径修订计算', async () => {
+  const rename = (text: string) => text.replaceAll('2026', '2025').replaceAll('263', '253')
+  const note = '*The Benchmark Year Revision of 2020 is introduced from this release.'
+  const archive = rename(index).replace('First preliminary Estimates)</a>(Benchmark year=2020)',
+    'First preliminary Estimates)</a>(Benchmark year=2015)').replace('year=2020)', 'year=2020)<br>' + note)
+  const read = (directory: string, oldUnit = '(%)'): typeof fetch => async input => {
+    const path = new URL(String(input)).pathname
+    if (path.endsWith('toukei_2025.html')) return html(directory)
+    const version = path.includes('_2/') ? 2 : 1
+    if (path === rename(menu(version))) return html(rename(page(version)))
+    const name = tables.find(t => path.endsWith(t + '253' + version + '.csv'))!
+    const body = csv(name, version).replace('2026/', '2025/').replace('(%,%pt)', version === 1 ? oldUnit : '(%pt)')
+    return new Response('実質季節調整系列(寄与度)' + body, { headers: { 'content-type': 'text/csv' } })
+  }
+  const [first, second] = await fetchJpGdp('2025-Q3', read(archive))
+  expect(jpGdpBenchmark(first.period, 'first.v12345')).toBe(2015)
+  expect(first.locator).toContain('2015 年基准')
+  expect(second.locator).toContain('2020 年基准')
+  expect(second.observations.every(o => o.before === null)).toBe(true)
+  expect(second.observations[0].previous).toBe(0.4)
+  expect(second.plannedAt).toBeNull()
+  await expect(fetchJpGdp('2025-Q3', read(archive.replace(note, '')))).rejects.toThrow('check_manually')
+  await expect(fetchJpGdp('2025-Q3', read(archive, '(%pt)'))).rejects.toThrow('check_manually')
+})
+
+it('2024 一季度二次速报修订版按独立原稿与原表读取，晚采二次速报不会覆盖修订', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jp-gdp-revised-'))
+  const db = openWriter(join(dir, 'revision.sqlite'), 'replay')
+  onTestFinished(() => { db.close(); rmSync(dir, { recursive: true, force: true }) })
+  initializeCatalog(db)
+  const path = '/en/sna/data/sokuhou/files/2024/qe241'
+  const archive = '<h1>Quarterly Estimates of GDP - Release Archive - 2024</h1><table>' +
+    ['May 16', 'June 10', 'July 1'].map((day, i) => '<tr><td>' + day + ', 2024</td><td><a href="' +
+      path + (i ? '_2/' : '/') + 'gdemenuea' + (i === 2 ? 'r' : '') + '.html">' +
+      'Quarterly Estimates of GDP forJan.-Mar.2024(The ' + (i ? 'Second' : 'First') +
+      ' preliminary Estimates' + (i === 2 ? ' (Revised)' : '') + ')</a>(Benchmark year=2015)</td></tr>').join('') + '</table>'
+  const read = (directory: string): typeof fetch => async input => {
+    const url = String(input)
+    if (url.endsWith('toukei_2024.html')) return html(directory)
+    const v = url.includes('_2/') ? 2 : 1
+    const correction = url.endsWith('r.html') || url.endsWith('r.csv')
+    if (url.endsWith('.html')) return html(page(v).replace('Jul.-Sep.', 'Jan.-Mar.').replaceAll('2026', '2024')
+      .replaceAll('263', '241').replace('preliminary)', correction ? 'preliminary (Revised))' : 'preliminary)')
+      .replaceAll('.csv', correction ? 'r.csv' : '.csv'))
+    const name = tables.find(t => url.includes(t))!
+    const lines = csv(name, correction ? 1 : v).replace('(%,%pt)', '(%)').replace('2026/', '2023/').split('\n')
+    lines[0] = '実質季節調整系列(寄与度)' + lines[0]
+    lines.push(lines[8].replace('4- 6.', '10-12.'), lines[9].replace('7- 9.', '2024/ 1- 3.'))
+    return new Response(lines.join('\n'), { headers: { 'content-type': 'text/csv' } })
+  }
+  const target = '2024-Q1'
+  const rows = await fetchJpGdp(target, read(archive))
+  expect(rows.map(r => r.vintage)).toEqual(['first', 'second', 'second.revised'])
+  expect(rows[2].url).toContain('gdemenuear.html')
+  expect(rows[2].locator).toContain('kiyo-jk2412r.csv')
+  expect(rows[2].observations[0]).toMatchObject({ value: 0, before: -0.2 })
+  const later = new Date(Date.parse(rows[2].knownAt) + 1000).toISOString()
+  const delayed = { ...rows[1], firstSeenAt: later, knownAt: later }
+  const run = await collectBatch(db, 'jp-gdp', target, 'backfill', async () => [rows[2], delayed])
+  expect(run.status).toBe('ok')
+  expect(observationAt(db, 'jp.gdp.qoq', target, later)?.release.vintage).toBe('second.revised')
+  await expect(fetchJpGdp(target, read(archive.replace('July 1', 'June 9')))).rejects.toThrow('check_manually')
+  await expect(fetchJpGdp(target, read(archive.replace('June 10', 'Junu 10')))).rejects.toThrow('check_manually')
 })

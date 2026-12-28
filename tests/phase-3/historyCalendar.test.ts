@@ -49,7 +49,7 @@ it('逐来源区分提前收盘、周末、联储停做与 TARGET 关闭，未�
   for (const invalid of ['2026-Q1','2025-02-29','2024-12','2021-12-31','2027-01-01']) {
     expect(calendarDay('US-UST',invalid)).toBe('unknown')
   }
-  expect(calendarDay('EU-BONDS','2026-04-04')).toBe('unknown')
+  expect(calendarDay('EU-BONDS','2026-04-04')).toBe('closed')
   expect(dailyContinuity('US-UST',['2021-12-31','2022-01-03'])).toBe('observed_only')
   expect(dailyContinuity('US-UST',['2021-12-31','2022-01-04'])).toBe('incomplete_window')
 })
@@ -102,7 +102,7 @@ it('日线整日漏采不能用较早的观测补足，跨节假日可以连续�
 
 it('未知日历仅按已见日期计数，周、月、季逐期核对，年初重置不生成伪趋势', () => {
   const {db,add} = fixture()
-  for (const [id,a,b] of [['de.bond.10y','2026-04-02','2026-04-07'],['us.tga','2026-04-01','2026-04-15'],
+  for (const [id,a,b] of [['de.bond.10y','2023-04-06','2023-04-11'],['us.tga','2026-04-01','2026-04-15'],
     ['cn.cpi.yoy','2026-02','2026-04'],['jp.gdp.qoq','2026-Q1','2026-Q3'],['cn.afre.ytd','2025-Q4','2026-Q1']]) {
     add(id,a,10)
     add(id,b,11)

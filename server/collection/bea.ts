@@ -1,6 +1,7 @@
 import { htmlDocument } from './documents.ts'
 import type { Observation, Release } from '../data/types.ts'
 import { check, gdpValues, one, tradeValues } from './beaTables.ts'
+import { earlierGdp, earlierGdpValues, type GdpVintage } from './beaGdpHistory.ts'
 import { fetchSheet } from './workbook.ts'
 import { localDate, validateMonth } from './csv.ts'
 
@@ -252,7 +253,17 @@ function archive(period: string, vintage: Vintage, date: string) {
 }
 
 const gdpLocator = (file: string) => 'Real GDP (SAAR)，NIPA 1.1.2 季表第 1、2、11、15 行，' + file
-export async function fetchUsGdpVintage(period: string, vintage: Vintage, request: typeof fetch = fetch): Promise<Release[]> {
+export async function fetchUsGdpVintage(period: string, vintage: GdpVintage, request: typeof fetch = fetch): Promise<Release[]> {
+  check(/^[1-9]\d{3}-Q[1-4]$/.test(period) && (vintage === 'updated' || Object.hasOwn(estimates, vintage)))
+  const earlier = earlierGdp(period, vintage)
+  if (earlier) {
+    if (earlier.date > localDate(zone, new Date().toISOString())) throw new Error('not_due')
+    const page = await article(earlier.path, period, request)
+    if (!page) throw new Error('http_404')
+    const { locator, values } = await earlierGdpValues(page, vintage, request)
+    return [release(page, 'US-GDP', vintage, locator, values)]
+  }
+  if (vintage === 'updated' || period === '2025-Q3') return []
   const { quarter, end, path } = gdpTarget(period, vintage)
   if (end >= localDate(zone, new Date().toISOString()).slice(0, 7)) throw new Error('not_due')
   const page = await article(path, period, request)
@@ -287,8 +298,14 @@ export async function fetchUsGdpVintage(period: string, vintage: Vintage, reques
 
 export async function fetchUsGdp(period: string, request: typeof fetch = fetch): Promise<Release[]> {
   const rows: Release[] = []
-  for (const vintage of ['initial', 'second', 'third'] as const) {
-    rows.push(...await fetchUsGdpVintage(period, vintage, request))
+  const editions: GdpVintage[] = period === '2025-Q3' ? ['initial', 'updated'] : ['initial', 'second', 'third']
+  for (const vintage of editions) {
+    const [row] = await fetchUsGdpVintage(period, vintage, request)
+    if (!row) continue
+    if (rows.length && earlierGdp(period, vintage)) {
+      check(row.observations[0].before === rows.at(-1)!.observations[0].value)
+    }
+    rows.push(row)
   }
   return rows
 }

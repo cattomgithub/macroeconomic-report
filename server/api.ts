@@ -12,6 +12,7 @@ import { calculate } from './collection/derived.ts'
 import { recentQuality } from './collection/pipeline.ts'
 import { historyAudit, historySeries, validHistoryRange } from './collection/history.ts'
 import { sourceConflict } from './collection/conflicts.ts'
+import { displayBasis } from './collection/releaseBasis.ts'
 import { previewAt } from './collection/previews.ts'
 import { windowStatus } from './collection/releaseWindow.ts'
 import { evidenceAt } from './collection/evidence.ts'
@@ -63,7 +64,7 @@ export function buildApi(path: string) {
   app.get('/api/indicators', () => ({
     dataset: mode,
     indicators: orm.select().from(indicators).orderBy(indicators.id, indicators.validFrom)
-      .all().map(i => ({ ...i, validFrom: i.validFrom || null })),
+      .all().map(i => ({ ...i, basis: displayBasis(i), validFrom: i.validFrom || null })),
   }))
   app.get('/api/coverage', () => ({ dataset: mode, totals: summarize(coverage), matrix, coverage }))
   app.get('/api/quality', () => ({ dataset: mode, rows: recentQuality(db) }))
@@ -151,7 +152,7 @@ export function buildApi(path: string) {
         const observation = scope ? { ...value, scope } : value
         const conflict = sourceConflict(fact,asOf)
         return { dataset: mode, asOf, ...fact, observation, ...(conflict && {warning:'source_conflict'}),
-          indicator: { ...fact.indicator, validFrom: validFrom || null } }
+          indicator: { ...fact.indicator, basis: displayBasis(fact.indicator,fact.release), validFrom: validFrom || null } }
       } finally { db.exec('ROLLBACK') }
     })
 

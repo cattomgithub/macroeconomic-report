@@ -7,18 +7,25 @@ const maxBytes = 8 * 1024 * 1024
 const bundled = join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3')
 
 // Same local parser as the phase 1 release checks. No filenames, URLs or credentials go to Python.
+// Drain exactly the validated bytes before importing the PDF library. A
+// larger read can wait for pipe EOF even after the full PDF has arrived.
 const script = [
   'import io,sys',
+  'size=int(sys.argv[2])',
+  'if not 5 <= size <= ' + maxBytes + ': sys.exit(43)',
+  'data=sys.stdin.buffer.read(size)',
+  'if len(data) != size: sys.exit(43)',
   'try: import pdfplumber',
   'except ImportError: sys.exit(42)',
-  'with pdfplumber.open(io.BytesIO(sys.stdin.buffer.read(8388609)), pages=list(range(1, int(sys.argv[1])+1))) as pdf:',
+  'with pdfplumber.open(io.BytesIO(data), pages=list(range(1, int(sys.argv[1])+1))) as pdf:',
   ' for p in pdf.pages: print(p.extract_text())',
 ].join('\n')
 
 export function pdfText(input: Uint8Array, pages = 1): string {
   if (input.byteLength > maxBytes || Buffer.from(input.subarray(0, 5)).toString() !== '%PDF-'
     || !Number.isInteger(pages) || pages < 1 || pages > 8) throw new Error('check_manually')
-  const child = spawnSync(existsSync(bundled) ? bundled : 'python3', ['-I', '-B', '-c', script, String(pages)], {
+  const args = ['-I', '-B', '-c', script, String(pages), String(input.byteLength)]
+  const child = spawnSync(existsSync(bundled) ? bundled : 'python3', args, {
     input, stdio: ['pipe', 'pipe', 'ignore'], encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL',
     maxBuffer: 1_048_576, env: { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', LANG: 'en_US.UTF-8' },
   })

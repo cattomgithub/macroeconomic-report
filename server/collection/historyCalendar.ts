@@ -31,6 +31,22 @@ const target = closures({
   2026: '01-01 04-03 04-06 05-01 12-25 12-26',
 })
 
+// SWEA 100 publishes both international yields by Swedish banking day.
+// A day off here says nothing about trading in Frankfurt or Paris.
+const swea = closures({
+  2024: '01-01 03-29 04-01 05-01 05-09 06-06 06-21 12-24 12-25 12-26 12-31',
+  2025: '01-01 01-06 04-18 04-21 05-01 05-29 06-06 06-20 12-24 12-25 12-26 12-31',
+  2026: '01-01 01-06 04-03 04-06 05-01 05-14 06-19 12-24 12-25 12-31',
+})
+
+// MTS Italy cash trading calendar, not its T+2 settlement calendar.
+// Empty BMK0200 rows on open days remain gaps, including Ferragosto.
+const mts = closures({
+  2024: '01-01 03-29 04-01 05-01 12-24 12-25 12-26 12-31',
+  2025: '01-01 04-18 04-21 05-01 12-24 12-25 12-26 12-31',
+  2026: '01-01 04-03 04-06 05-01 12-24 12-25 12-31',
+})
+
 // Japanese national and substitute holidays, plus bank closures Dec 31–Jan 3.
 // Only weekday exceptions are necessary. Sep 22, 2026 lies between holidays.
 const jgb = closures({
@@ -44,16 +60,16 @@ const jgb = closures({
 
 const calendars = new Map([
   ['US-UST', treasury], ['US-TIPS', treasury], ['US-RRP', reverseRepo],
-  ['ECB-FX', target], ['JP-JGB', jgb],
+  ['ECB-FX', target], ['JP-JGB', jgb], ['EU-BONDS', swea], ['IT-BONDS', mts],
 ])
-const firstDay = '2022-01-01'
+const firstDay = (family: string) => ['EU-BONDS','IT-BONDS'].includes(family) ? '2024-01-01' : '2022-01-01'
 const lastDay = (family: string) => family === 'JP-JGB' ? '2027-12-31' : '2026-12-31'
 const dayMs = 86_400_000
 
 export function calendarDay(family: string, day: string): Status {
   const closed = calendars.get(family)
   if (!closed || !validPeriod(day) || day.length !== 10 ||
-      day < firstDay || day > lastDay(family)) return 'unknown'
+      day < firstDay(family) || day > lastDay(family)) return 'unknown'
   const weekday = new Date(day).getUTCDay()
   return weekday === 0 || weekday === 6 || closed.has(day) ? 'closed' : 'expected'
 }
@@ -74,12 +90,12 @@ export function jgbEarliest(day: string): string | null {
 export function dailyContinuity(family: string, dates: string[]) {
   if (!calendars.has(family) || !dates.length) return 'observed_only'
   const start = dates[0], end = dates.at(-1)!
-  const through = lastDay(family)
+  const from = firstDay(family), through = lastDay(family)
   const observed = new Set(dates)
   const until = Date.parse(end > through ? through : end)
-  for (let t = Date.parse(start < firstDay ? firstDay : start); t <= until; t += dayMs) {
+  for (let t = Date.parse(start < from ? from : start); t <= until; t += dayMs) {
     const day = new Date(t).toISOString().slice(0,10)
     if (observed.has(day) !== (calendarDay(family, day) === 'expected')) return 'incomplete_window'
   }
-  return start < firstDay || end > through ? 'observed_only' : 'calendar_checked'
+  return start < from || end > through ? 'observed_only' : 'calendar_checked'
 }

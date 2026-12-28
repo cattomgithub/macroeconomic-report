@@ -45,7 +45,7 @@ it('时间维置末也能解码两位数偏移，空轴标签不造观测，缺�
   const cube = {
     ...gdp, extension: { agencyId: 'ESTAT', id: 'PRC_HICP_MINR' },
     id: ['freq','unit','coicop18','geo','time'], size: [1,1,3,1,12],
-    dimension: {freq:dimension(['M']), unit:dimension(['RCH_A']), geo:dimension(['EA21']),
+    dimension: {freq:dimension(['M']), unit:dimension(['RCH_A']), geo:dimension(['EA']),
       coicop18:dimension(['NRG','SERV','TOT_X_NRG_FOOD']), time:dimension(months)},
     value: { 0:0, 10:1, 12:2, 22:3, 24:4, 34:5, 35:null }, status:{ 10:'e', 34:'ep', 35:'m' },
   }

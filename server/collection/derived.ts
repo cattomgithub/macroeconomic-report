@@ -4,6 +4,7 @@ import { catalog } from './catalog.ts'
 import { seriesBreaks, sourceConflict } from './conflicts.ts'
 import { eurostatBreak } from './eurostat.ts'
 import { dailyContinuity } from './historyCalendar.ts'
+import { releaseBasis } from './releaseBasis.ts'
 
 type Definition = { inputs: string[], formula: string, unit: string, apply: (a: number, b: number, c: number) => number }
 const points = (a: number, b: number) => a - b
@@ -132,6 +133,7 @@ function continuity(db: DatabaseSync, facts: Fact[], asOf: string) {
 function history(db: DatabaseSync, metric: string, fact: Fact, asOf: string, window: number): Calculation {
   if (!Number.isInteger(window) || window < 2 || window > 252) return missing('invalid_window')
   const { indicator, observation } = fact
+  const basis = releaseBasis(fact.release)
   const facts = observationWindow(db, indicator.id, observation.period, asOf, window)
   if (facts.length !== window) return missing('insufficient_history')
   if (!facts.every((f): f is Fact => f !== undefined)) return missing('incomplete_window')
@@ -141,7 +143,8 @@ function history(db: DatabaseSync, metric: string, fact: Fact, asOf: string, win
   // non-standard definition anywhere in the window remains incomparable.
   if (facts.some((f,i) => {
     const flag = eurostatBreak(indicator.id, f.release.locator)
-    return f.indicator.validFrom !== indicator.validFrom || flag === 'definition' || (flag === 'break' && i > 0)
+    return f.indicator.validFrom !== indicator.validFrom || releaseBasis(f.release) !== basis ||
+      flag === 'definition' || (flag === 'break' && i > 0)
   })) return missing('basis_mismatch')
   const boundary = seriesBreaks.get(indicator.family)
   if (boundary && first.period < boundary && observation.period >= boundary) {

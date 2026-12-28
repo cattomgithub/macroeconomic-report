@@ -1,4 +1,5 @@
 import type { Release } from '../data/types.ts'
+import { isHicp } from './releaseBasis.ts'
 import { localDate } from './csv.ts'
 
 const base = 'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/'
@@ -16,10 +17,10 @@ const series = {
     ids: { EA21: 'ea.gdp.qoq', DE: 'de.gdp.qoq', FR: 'fr.gdp.qoq' },
     filters: { unit: 'CLV_PCH_PRE', s_adj: 'SCA', na_item: 'B1GQ' } },
   hicp: { family: 'EA-HICP', dataset: 'prc_hicp_minr', axis: 'geo',
-    ids: { EA21: 'ea.hicp.yoy' }, filters: { unit: 'RCH_A', coicop18: 'TOTAL' } },
+    ids: { EA: 'ea.hicp.yoy' }, filters: { unit: 'RCH_A', coicop18: 'TOTAL' } },
   'eu-prices': { family: 'EA-PRICES', dataset: 'prc_hicp_minr', axis: 'coicop18',
     ids: { TOT_X_NRG_FOOD: 'ea.core_hicp.yoy', NRG: 'ea.hicp.energy', SERV: 'ea.hicp.services' },
-    filters: { geo: 'EA21', unit: 'RCH_A' } },
+    filters: { geo: 'EA', unit: 'RCH_A' } },
   'eu-unemployment': { family: 'EA-LABOR', dataset: 'une_rt_m', axis: 'geo', ids: { EA21: 'ea.unemployment' },
     filters: { unit: 'PC_ACT', age: 'TOTAL', sex: 'T', s_adj: 'SA' } },
   'eu-confidence': { family: 'EA-CONFIDENCE', dataset: 'ei_bsco_m', axis: 'geo', ids: { EA21: 'ea.confidence' },
@@ -44,7 +45,8 @@ export function eurostatBreak(indicatorId: string, locator: string): 'break' | '
   if (!spec) return null
   const [dataset,,cells] = locator.split('，')
   if (dataset !== spec.dataset || !cells) return null
-  const flags = cells.split('、').find(item => item.startsWith(spec.category + '='))?.split('=')[1]
+  const flags = cells.split('、').find(item => item.startsWith(spec.category + '=') ||
+    (indicatorId === 'ea.hicp.yoy' && item.startsWith('EA21=')))?.split('=')[1]
   return flags?.includes('d') ? 'definition' : flags?.includes('b') ? 'break' : null
 }
 
@@ -75,8 +77,8 @@ type Cell = [category: string, value: number, status?: string]
 function release(q: Query, seen: string, updated: string, cells: Cell[]): Release {
   const flags = cells.map(([code, , status]) => status ? code + '=' + status : code).join('、')
   return {
-    family: q.family, period: q.period, sourceId: 'eurostat', vintage: 'current', url: q.url, zone,
-    locator: `${q.dataset}，${q.period}，${flags}，现行序列，数据集更新于 ${updated}`,
+    family: q.family, period: q.period, sourceId: 'eurostat', vintage: isHicp(q.family) ? 'current.ea' : 'current', url: q.url, zone,
+    locator: `${q.dataset}，${q.period}，${flags}，${isHicp(q.family) ? 'EA 变动成员，' : ''}现行序列，数据集更新于 ${updated}`,
     timeBasis: 'retrieval', plannedAt: null, releasedAt: null, firstSeenAt: seen, knownAt: seen,
     observations: cells.map(([code, value]) => ({
       indicatorId: q.ids[code], period: q.period, value, previous: null, before: null,
@@ -176,7 +178,7 @@ export async function fetchEurostatRange(feed: EuroFeed, from: string, to: strin
 
 // Selected fields from two actual responses. Dataset metadata timestamps are distinct from local reads.
 export const eurostatSample: Release[] = [
-  release(query('2026-03'), '2026-12-27T18:31:57.402Z', '2026-12-17T11:00:00+0100', [['EA21', 2.6]]),
+  release(query('2026-03'), '2026-12-28T10:45:44.025Z', '2026-12-17T11:00:00+0100', [['EA', 2.6]]),
   release(query('2026-Q1'), '2026-12-27T18:31:58.405Z', '2026-12-23T11:00:00+0100',
     [['EA21', 0], ['DE', 0.4, 'p'], ['FR', -0.2]]),
 ]
@@ -184,7 +186,7 @@ export const eurostatSample: Release[] = [
 // Eurostat, selected October 2026 observations. Never interpret retrieval as first release.
 export const euroMonthlySample: Release[] = [
   release(query('2026-10', 'de-output'), '2026-12-27T19:02:38.488Z', '2026-12-17T11:00:00+0100', [['DE', -3]]),
-  release(query('2026-10', 'eu-prices'), '2026-12-27T19:02:39.979Z', '2026-12-17T11:00:00+0100',
+  release(query('2026-10', 'eu-prices'), '2026-12-28T10:45:46.745Z', '2026-12-17T11:00:00+0100',
     [['TOT_X_NRG_FOOD', 2.6], ['NRG', 21], ['SERV', 3.3]]),
   release(query('2026-10', 'eu-confidence'), '2026-12-27T19:02:41.518Z', '2026-11-27T11:00:00+0100', [['EA21', -17.9]]),
   release(query('2026-10', 'eu-trade'), '2026-12-27T19:02:43.289Z', '2026-12-16T11:00:00+0100',

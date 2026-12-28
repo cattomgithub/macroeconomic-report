@@ -57,18 +57,15 @@ export function prices(rows: SheetData, table: Table, period: string, latest: st
   })
 }
 
-export function wages(rows: SheetData, period: string, preliminary: boolean): Observation[] {
-  const cell = (r: number, c = 0) => clean(rows[r]?.[c])
-  check(cell(0) === '時系列表第1表賃金指数' && cell(2) === '(事業所規模5人以上)' && cell(3, 2) === '調査産業計')
-  check(cell(5, 3) === '前年比' && cell(5, 4) === '実質前年比' && cell(6, 3) === '%' && cell(6, 4) === '%')
-  check(cell(7) === '現金給与総額' && cell(rows.length - 1).includes('消費者物価指数(持家の帰属家賃を除く総合)'))
-  const end = rows.findIndex(r => clean(r[0]) === 'きまって支給する給与')
+function wagePeriods(rows: SheetData, end: number, period: string, preliminary: boolean) {
   check(end > 8)
   const months = new Map<string, number>()
   let year = ''
   for (let i = 8; i < end; i++) {
-    const label = cell(i)
-    if (/^\d{4}年$/.test(label)) continue
+    // Through August 2025 the first labelled month spells out the era;
+    // subsequent Januaries only show the number of years since 2018.
+    const label = clean(rows[i]?.[0]).replace(/^(?:令和)?([1-9]\d?)年/, (_, y) => String(2018 + Number(y)) + '年')
+    if (!months.size && /^\d{4}年(?:\(速報\))?$/.test(label)) continue
     const match = /^(?:(\d{4})年)?(0?[1-9]|1[012])月(\(速報\))?$/.exec(label)
     check(match)
     year = match[1] ?? year
@@ -77,10 +74,37 @@ export function wages(rows: SheetData, period: string, preliminary: boolean): Ob
     months.set(ref, i)
   }
   check(months.get(period) === end - 1)
+  return months
+}
+
+export function wages(rows: SheetData, period: string, preliminary: boolean, real?: SheetData): Observation[] {
+  const cell = (r: number, c = 0) => clean(rows[r]?.[c])
+  check(cell(0) === '時系列表第1表賃金指数' && cell(2) === '(事業所規模5人以上)' && cell(3, 2) === '調査産業計')
+  check(cell(5, 3) === '前年比' && cell(6, 3) === '%' && cell(7) === '現金給与総額')
+  const end = rows.findIndex(r => clean(r[0]) === 'きまって支給する給与')
+  const months = wagePeriods(rows, end, period, preliminary)
+  const deflator = '消費者物価指数(持家の帰属家賃を除く総合)'
+  if (period < '2025-03') {
+    // Until February 2025 column E in table 1 was a different employee
+    // population. Only the separately labelled real wage table is eligible.
+    check(real && cell(4, 4) === '一般労働者' && !cell(5, 4))
+    const item = (r: number, c = 0) => clean(real[r]?.[c])
+    check(item(0) === '時系列表第6表' && item(1) === '実質賃金指数' &&
+      item(6, 3) === '前年比' && item(7, 3) === '%')
+    check((item(3) === '(事業所規模5人以上)' && item(4, 2) === '現金給与総額') ||
+      (item(4, 2) === '事業所規模5人以上' && item(5, 2) === '現金給与総額'))
+    const note = real.findIndex(r => clean(r[0]).startsWith('注:実質賃金は'))
+    check(note === end && (item(note) + item(note + 1)).includes(deflator))
+    const dates = wagePeriods(real, note, period, preliminary)
+    check(dates.size === months.size && [...months].every(([month, row]) => dates.get(month) === row))
+  } else {
+    check(!real && cell(5, 4) === '実質前年比' && cell(6, 4) === '%' && cell(rows.length - 1).includes(deflator))
+  }
   const prior = months.get(previous(period))
-  return ['jp.wages.nominal', 'jp.wages.real'].flatMap((indicatorId, i) => {
-    const value = rate(rows[end - 1][3 + i])
+  const read = (indicatorId: string, sheet: SheetData, col: number): Observation[] => {
+    const value = rate(sheet[end - 1][col])
     return value === null ? [] : [{ indicatorId, period, value,
-      previous: prior === undefined ? null : rate(rows[prior][3 + i]), before: null }]
-  })
+      previous: prior === undefined ? null : rate(sheet[prior][col]), before: null }]
+  }
+  return [...read('jp.wages.nominal', rows, 3), ...read('jp.wages.real', real ?? rows, real ? 3 : 4)]
 }

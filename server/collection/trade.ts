@@ -1,6 +1,7 @@
 import { htmlDocument, xmlDocument } from './documents.ts'
 import type { Indicator, Release, Source } from '../data/types.ts'
 import { localDate, validateMonth } from './csv.ts'
+import { fetchPdfText } from './pdfText.ts'
 
 const chinaTable = 'https://data.mofcom.gov.cn/hwmy/imexmonth.shtml'
 const endpoint = 'https://data.mofcom.gov.cn/datamofcom/front/totalmonth/query'
@@ -80,20 +81,23 @@ const editions = {
   '4': ['initial', '(Provisional)'],
   '5': ['second', '(Exports:Detailed Data;Imports:Provisional(HS-code Basis))'],
   '6': ['full', '(Detailed Data)'],
+  '7': ['fixed', '(Fixed Annual)'],
 } as const
 type Edition = keyof typeof editions
 const name = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long', timeZone: 'UTC' })
+const issueDay = new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' })
 function japanUrl(period: string, code: Edition) {
   return new URL('./trade-st_e/' + period.slice(0, 4) + '/' + period.replace('-', '') + code + 'e.xml', japanIndex).href
 }
 function japanese(period: string, code: Edition, publicationDay: string, seen: string, exports: number,
-  imports: number, balance: number): Release {
+  imports: number, balance: number, summaryUrl?: string): Release {
   return {
-    family: 'JP-TRADE', period, sourceId: 'customs-jp', url: japanUrl(period, code), vintage: editions[code][0],
-    locator: 'Value of Exports and Imports，表 1，' + publicationDay + ' ' + editions[code][1] + '，差额原单位百万日元',
+    family: 'JP-TRADE', period, sourceId: 'customs-jp', url: summaryUrl ?? japanUrl(period, code), vintage: editions[code][0],
+    locator: summaryUrl ? '貿易統計（速報）の概要，第 1 页，' + publicationDay + '，总额原值，差额原单位整数亿日元'
+      : 'Value of Exports and Imports，表 1，' + publicationDay + ' ' + editions[code][1] + '，差额原单位百万日元',
     zone: zoneJP, knownAt: seen, firstSeenAt: seen, timeBasis: 'retrieval', plannedAt: null, releasedAt: null,
     observations: [row('jp.exports.yoy', period, exports), row('jp.imports.yoy', period, imports),
-      row('jp.trade.balance', period, balance / 100)],
+      row('jp.trade.balance', period, summaryUrl ? balance : balance / 100)],
   }
 }
 
@@ -109,7 +113,9 @@ function parseJapan(period: string, code: Edition, xml: string, seen: string) {
   const lastYear = name.format(Date.UTC(+period.slice(0, 4) - 1, +period.slice(-2) - 1, 1))
   const day = getText('kohyoymd')
   check(/^[A-Za-z]+ \d{1,2}, 20\d\d$/.test(day))
-  const published = new Date(day + ' UTC').toISOString().slice(0, 10)
+  const stamp = Date.parse(day + ' UTC')
+  check(Number.isFinite(stamp) && issueDay.format(stamp) === day)
+  const published = new Date(stamp).toISOString().slice(0, 10)
   check(published <= localDate(zoneJP, seen) && published.slice(0, 7) > period)
   check(getText('title') === 'Value of Exports and Imports ' + expected + ' ' + editions[code][1]
     && getText('taishoymtonen') === expected && getText('taishoymzennen') === lastYear)
@@ -128,7 +134,46 @@ function parseJapan(period: string, code: Edition, xml: string, seen: string) {
   }
   const balance = amount('sashihiki > sogakutonen')
   check(Math.abs(amount('export > sogakutonen') - amount('import > sogakutonen') - balance) <= 1)
-  return japanese(period, code, published, seen, change('export'), change('import'), balance)
+  return { published, release: japanese(period, code, published, seen, change('export'), change('import'), balance) }
+}
+
+// The Japanese summary is preserved when the English provisional XML
+// has expired. Only the first, unadjusted total block carries these units.
+export function parseJapanTradeSummary(period: string, text: string, seen: string) {
+  check(/^2024-0[1-5]$/.test(period))
+  const clean = text.normalize('NFKC').replace(/\s/g, '')
+  const heading = /^令和6年(\d+)月(\d+)日財務省報道発表令和6年(\d+)月分貿易統計\(速報\)の概要/.exec(clean)
+  check(heading && +heading[3] === +period.slice(5) && +heading[1] === +heading[3] + 1)
+  const published = '2024-' + heading[1].padStart(2, '0') + '-' + heading[2].padStart(2, '0')
+  check(Number.isFinite(Date.parse(published)) && new Date(published).toISOString().startsWith(published) &&
+    published <= localDate(zoneJP, seen))
+  const block = /●総額(.*?)\(注\)伸率及び増加・減少は、断りなき場合は、対前年同月比による。季節調整値/.exec(clean)?.[1]
+  check(block)
+  const cells = [...block.matchAll(/(輸出|輸入|差引)金額(▲)?(?:(\d{1,2})兆)?(\d{1,3}|\d,\d{3})億円/g)]
+  check(cells.map(m => m[1]).join() === '輸出,輸入,差引')
+  const amount = (cell: RegExpExecArray) => {
+    const value = Number(cell[3] ?? 0) * 10_000 + Number(cell[4].replace(',', ''))
+    return cell[2] ? -value : value
+  }
+  const change = (cell: RegExpExecArray) => {
+    const match = /^([▲+])(\d{1,3}\.\d)%/.exec(block.slice(cell.index + cell[0].length))
+    check(match)
+    const value = (match[1] === '▲' ? -1 : 1) * Number(match[2])
+    check(value >= -100)
+    return value
+  }
+  const [x, m, balance] = cells.map(amount)
+  check(x >= 0 && m >= 0 && Math.abs(x - m - balance) <= 1)
+  const url = new URL('./trade-st/gaiyo2024_' + period.slice(5) + '.pdf', japanIndex).href
+  return { published, release: japanese(period, '4', published, seen, change(cells[0]), change(cells[1]), balance, url) }
+}
+
+async function summary(period: string, request: typeof fetch) {
+  const path = './trade-st/gaiyo2024_' + period.slice(5) + '.pdf'
+  const menu = await get(new URL('./happyou.htm', japanIndex).href, /^text\/html\b/i, request)
+  if (!menu || !htmlDocument(menu).querySelector('a[href="' + path + '"]')) return null
+  const text = await fetchPdfText(new URL(path, japanIndex).href, 1, request)
+  return text ? parseJapanTradeSummary(period, text, new Date().toISOString()) : null
 }
 
 export async function fetchJapanTrade(period: string, request: typeof fetch = fetch): Promise<Release[]> {
@@ -138,13 +183,26 @@ export async function fetchJapanTrade(period: string, request: typeof fetch = fe
   if (!directory) return []
   const links = new Set([...htmlDocument(directory).querySelectorAll('a[href]')].map(el => el.getAttribute('href')))
   // Only the monthly series qualifies. Never select the ten/twenty-day releases.
-  const code = (['6','5','4'] as const).find(c => links.has('./trade-st_e/' + period.slice(0, 4)
+  const stages = ['4', '5', '6', '7'] as const
+  const code = stages.findLast(c => links.has('./trade-st_e/' + period.slice(0, 4)
     + '/' + period.replace('-', '') + c + 'e.xml'))
   if (!code) return []
   const reports: Release[] = []
-  for (const edition of new Set<Edition>(['4', code])) {
+  let last = ''
+  for (const edition of stages) {
+    if (edition > code) break
     const xml = await get(japanUrl(period, edition), /^(application|text)\/xml\b/i, request)
-    if (xml) reports.push(parseJapan(period, edition, xml, new Date().toISOString()))
+    const issue = xml ? parseJapan(period, edition, xml, new Date().toISOString())
+      : edition === '4' && /^2024-0[1-5]$/.test(period) ? await summary(period, request) : null
+    if (!issue) {
+      // Old intermediate files may expire. Never mark a historical task
+      // complete if the release that the current directory advertises is missing.
+      if (edition === code) throw new Error('http_404')
+      continue
+    }
+    check(issue.published > last)
+    last = issue.published
+    reports.push(issue.release)
   }
   return reports
 }

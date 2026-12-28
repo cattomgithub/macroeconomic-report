@@ -3,6 +3,14 @@ Macroeconomic Report
 
 ## 第三阶段
 
+[P3 历史补核](docs/phase-3/p3-supplement.md)补齐美国周度失业金历史，扩充中美日 GDP 版本、中国物价和信贷、日本工资与贸易，按各自来源核查欧洲国债日期。欧元区 HICP 默认查询改用与定日稿一致的 EA。中国新增贷款的[累计差分估算](docs/phase-3/loan-estimates.md)仅作参考。以下查询均离线读取。
+
+```sh
+npm run collect -- history-series .local/observed.sqlite us.claims.initial 2025-09 2025-11
+npm run collect -- history-series .local/observed.sqlite cn.loans.rmb 2025-02 2025-02
+npm run collect -- history-series .local/observed.sqlite ea.hicp.yoy 2026-07 2026-07
+```
+
 [P3 历史完整性与质量](docs/phase-3/p3.md)提供按月核查、历史版本和可断点续采的公开源回填。2024 年 1 月至 2026 年 12 月的[历史明细](docs/phase-3/history-coverage.md)按每个指标的不同统计期计数，同期多版与多个城市均不重复计期。下列命令只读已有数据，不发起采集。
 
 ```sh
